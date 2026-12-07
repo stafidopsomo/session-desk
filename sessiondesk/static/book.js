@@ -149,7 +149,7 @@ function render(node,ctx,path,level=0) {
 export function renderSource(entry,ctx) {
   if(!entry)return '';
   const node=sourceNode(entry,ctx.graph);
-  const href=referenceHref(ctx.graph.source_kind==='book'?'book':'adventure',['',ctx.graph.source,String(entry.chapter),entry.name],ctx);
+  const href=referenceHref(ctx.graph.source_kind==='book'?'book':'adventure',['',ctx.graph.source,String(entry.chapter),entry.reference_heading??entry.name,entry.reference_occurrence?String(entry.reference_occurrence):''],ctx);
   const sourceLink=href&&ctx.graph.source_document!==false?`<p><a href="${escape(href)}" target="_blank" rel="noopener noreferrer">Open source in 5e.tools ↗</a></p>`:'';
   return sourceLink+(node?render(node,ctx,entry.path):`<div class="legacy-source">${escape(entry.text)}</div>`);
 }

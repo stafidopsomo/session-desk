@@ -11,7 +11,11 @@ def run(exe=None,artifacts=None):
   base=Path(temp);lib=make_library(base/'library')
   with launch(base/'app',exe) as ready,sync_playwright() as p:
    wid=call(ready,'workspace/create',{'name':'Original UI check','rules':'2014'})['id']
+   source=lib/'data/adventure/adventure-demo.json'
+   original=source.read_text(encoding='utf-8')
+   source.write_text(original.replace('A quiet platform under a glass roof.', 'Συνθετικό ελληνικό κείμενο.'), encoding='utf-8')
    imported=wait_job(ready,call(ready,'import/start',{'workspace':wid,'path':str(lib),'source':'DEMO'})['id'])
+   source.write_text(original,encoding='utf-8')
    aid=imported['id'];scope={'workspace':wid,'adventure':aid};graph=call(ready,'adventure',scope);m=next(x for x in graph['maps'] if x.get('image_type')!='mapPlayer')
    browser=p.chromium.launch();context=browser.new_context(viewport={'width':1500,'height':1000});errors=[]
    context.route('**/*',lambda r:r.continue_() if r.request.url.startswith(ready['url']) else r.abort())
@@ -61,7 +65,55 @@ def run(exe=None,artifacts=None):
    expect(page.locator('#visibility-status')).to_contain_text('Brush preview')
    cleared=canvas.evaluate(sample);assert hidden!=cleared,(hidden,cleared)
    page.mouse.up();page.wait_for_timeout(300)
-   page.get_by_role('button',name='Settings',exact=True).click();expect(page.locator('#settings')).to_be_visible();page.locator('#inspector h2').click();expect(page.locator('#settings')).to_have_count(0)
+   # The DM places a named character. On the TV, Pan drags that character.
+   page.get_by_role('button',name='Pan',exact=True).click()
+   page.locator('.token-controls summary').click()
+   page.locator('[data-token-name]').fill('Scout')
+   page.get_by_role('button',name='Place on map').click()
+   with page.expect_response(lambda r:r.url.endswith('/api/session/action') and r.request.post_data_json.get('action')=='token_add'):
+    canvas.click()
+   token=call(ready,'session',scope)['tokens'][m['id']][0]
+   player.wait_for_function("""() => {const canvas=document.querySelector('#stage canvas'); if(!canvas)return false;
+     const c=canvas.getContext('2d'), x=Math.floor(canvas.width/2)-5,y=Math.floor(canvas.height/2)+5;
+     const rgb=c.getImageData(x,y,1,1).data;return rgb[1]===101 && rgb[2]===117}""")
+   target=player.locator('#stage canvas').bounding_box()
+   px,py=target['x']+target['width']/2,target['y']+target['height']/2
+   player.mouse.move(px,py);player.mouse.down();player.mouse.move(px+50,py+20,steps=5)
+   with player.expect_response(lambda r:r.url.endswith('/api/session/action') and r.request.post_data_json.get('action')=='token_move'):
+    player.mouse.up()
+   moved=call(ready,'session',scope)['tokens'][m['id']][0]
+   assert moved['id']==token['id'] and moved['x']>token['x']+5
+   before=call(ready,'session',scope)['fog']
+   page.get_by_role('button',name='Reveal',exact=True).click()
+   canvas.click(button='right');page.keyboard.press('Escape')
+   assert call(ready,'session',scope)['fog']==before
+   # Sample inside the synthetic rectangle, away from the earlier center stroke.
+   page.locator('#region-select').select_option(index=1)
+   page.get_by_role('button',name='Fit',exact=True).click()
+   page.once('dialog',lambda dialog:dialog.accept())
+   page.get_by_role('button',name='Start fully covered',exact=True).click()
+   status=page.locator('#visibility-status')
+   expect(status).to_contain_text('fully covered')
+   box=canvas.bounding_box()
+   scale=min(box['width']/900,box['height']/600)*.95
+   cx=box['width']/2+(200-450)*scale
+   cy=box['height']/2+(250-300)*scale
+   canvas.click(position={'x':cx,'y':cy})
+   expect(status).to_contain_text('partly revealed')
+   page.get_by_role('button',name='Reveal room',exact=True).click()
+   expect(status).to_contain_text('fully revealed')
+   expect(page.locator('#room-source')).to_contain_text('Συνθετικό ελληνικό κείμενο.')
+   original_canvas=canvas.element_handle()
+   page.get_by_role('button',name='Settings',exact=True).click()
+   page.locator('#book-language').select_option('en')
+   expect(page.locator('#room-source')).to_contain_text('A quiet platform under a glass roof.')
+   assert original_canvas.evaluate('canvas=>canvas===document.querySelector("#stage canvas")')
+   assert call(ready,'bootstrap')['book_language']=='en'
+   expect(status).to_contain_text('fully revealed')
+   page.locator('#book-language').select_option('el')
+   expect(page.locator('#room-source')).to_contain_text('Συνθετικό ελληνικό κείμενο.')
+   page.keyboard.press('Escape')
+   page.get_by_role('button',name='Settings',exact=True).click();expect(page.locator('#settings')).to_be_visible();page.get_by_role('heading',name='Observatory floor',exact=True).click();expect(page.locator('#settings')).to_have_count(0)
    page.get_by_role('button',name='Settings',exact=True).click();page.keyboard.press('Escape');expect(page.locator('#settings')).to_have_count(0)
    page.locator('.book-navigation').get_by_role('button',name='The observatory',exact=True).click();reader=page.locator('.sourceview');old=reader.evaluate('e=>parseFloat(getComputedStyle(e).fontSize)')
    page.get_by_role('button',name='Settings',exact=True).click();page.locator('#text-size').fill('135');assert reader.evaluate('e=>parseFloat(getComputedStyle(e).fontSize)')>old*1.3

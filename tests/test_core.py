@@ -111,6 +111,77 @@ class CoreTests(WorkspaceCase):
         self.store.session_action(self.wid,self.aid,{"action":"close_all"},True)
         self.assertEqual(self.store.session(self.wid,self.aid)["tabs"],[])
 
+    def test_tokens_permissions_fog_and_portable_restore(self):
+        mid = self.imported()['id']
+
+        def act(action, player=False, **fields):
+            return self.store.session_action(self.wid, self.aid, dict(action=action, media=mid, **fields), player)
+
+        def visible():
+            return self.store.session(self.wid, self.aid, player=True)['tokens'].get(mid, [])
+
+        hero = act('token_add', kind='party', name='Scout', x=100, y=100)['tokens'][mid][0]['id']
+        foe = act('token_add', kind='foe', name='Rival', x=200, y=200)['tokens'][mid][1]['id']
+        with self.assertRaises(UserError):
+            act('token_move', True, token=hero, x=110, y=100)
+        act('present', with_fog=True)
+        self.assertEqual([t['id'] for t in visible()], [hero])
+        act('token_move', True, token=hero, x=110, y=100)
+        self.assertEqual(visible()[0]['x'], 110)
+        for action, fields in [('token_move', dict(token=foe, x=210, y=200)),
+                               ('token_remove', dict(token=hero)),
+                               ('token_add', dict(kind='party', name='Extra', x=5, y=5))]:
+            with self.assertRaises(UserError):
+                act(action, True, **fields)
+        act('fog', mode='reveal', points=[[180,200],[220,200]], radius=5)
+        act('close')
+        act('present', with_fog=True)
+        self.assertEqual([t['id'] for t in visible()], [hero, foe])
+        act('fog', mode='hide', points=[[200,200]], radius=5)
+        self.assertEqual(len(visible()), 1)
+        act('reveal_region', region=self.graph['maps'][0]['regions'][0]['id'])
+        self.assertEqual(len(visible()), 2)
+        act('present', with_fog=True, start_covered=True)
+        self.assertEqual(len(visible()), 1)
+        other = Store(self.root / 'restored')
+        restored = other.restore(self.store.backup(self.wid))['id']
+        self.assertEqual(other.session(restored,self.aid)['tokens'], self.store.session(self.wid,self.aid)['tokens'])
+
+    def test_localized_entry_recovers_its_original_source_heading(self):
+        from unittest.mock import patch
+        app = Application(self.store)
+        path = self.lib / 'data/adventure/adventure-demo.json'
+        data = json.loads(path.read_text(encoding='utf-8'))
+        data['data'][0]['entries'][1]['name'] = 'Arrival platform'
+        path.write_text(json.dumps(data), encoding='utf-8')
+        graph = copy.deepcopy(self.graph)
+        for entry in graph['entries']:
+            entry['name'] = 'Localized heading'
+        with patch.object(app, 'reference_file', return_value=(path, 'application/json')):
+            app.apply_reference_book(self.wid, graph, 'el')
+        by_key = {entry['key']: entry for entry in graph['entries'] if entry['chapter']==0}
+        self.assertEqual(by_key['platform-A']['reference_heading'], 'Arrival platform')
+        self.assertEqual(by_key['lens']['reference_occurrence'], 1)
+        self.assertEqual(by_key['lens']['name'], 'Localized heading')
+        with patch.object(app, 'reference_file', return_value=(path, 'application/json')):
+            app.apply_reference_book(self.wid, graph, 'en')
+        self.assertEqual(by_key['lens']['name'], 'Arrival platform')
+        self.assertEqual(graph['book'][0]['entries'][1]['name'], 'Arrival platform')
+        self.assertFalse(graph.get('book_language_fallback'))
+
+    def test_book_language_preference_is_persistent_and_dm_only(self):
+        app = Application(self.store)
+        path = '/api/preferences/book-language'
+        with self.assertRaises(PermissionError):
+            app.api(path, {'language':'en'}, player=True, method='POST')
+        with self.assertRaises(UserError):
+            app.api(path, {'language':'other'}, player=False, method='POST')
+        app.api(path, {'language':'en'}, player=False, method='POST')
+        reopened = Application(self.store)
+        self.assertEqual(reopened.api('/api/bootstrap', {}, player=False, method='POST')['book_language'], 'en')
+        with self.assertRaises(UserError):
+            reopened.api('/api/remote/status', {}, player=False, method='POST')
+
     def test_source_order_roundtrips_and_removes_missing_tabs(self):
         self.imported()
         book=copy.deepcopy(self.graph)

@@ -200,6 +200,11 @@ class Library:
             raise UserError("Adventure data is missing from the selected library.")
         raw = read_json(self.source_path(meta['id']))
         kind=meta.get('kind','adventure');source=meta['id'].removeprefix('book:')
+        chapters, schema = self.unpack_chapters(raw, kind, source)
+        return meta, raw, chapters, schema
+
+    @staticmethod
+    def unpack_chapters(raw, kind, source):
         chapters = raw.get("data") if isinstance(raw, dict) else None
         schema = 'data-list'
         if not isinstance(chapters, list):
@@ -217,7 +222,7 @@ class Library:
             chapters = wrapper.get("data") if isinstance(wrapper, dict) else None
         if not isinstance(chapters, list) or not chapters or any(not isinstance(chapter, dict) for chapter in chapters):
             raise UserError("Unsupported adventure schema: expected data chapters.")
-        return meta, raw, chapters, schema
+        return chapters, schema
 
     def load(self, source, cancelled=lambda: False, fetch_missing=None):
         meta, raw, chapters, schema = self.read_source(source)

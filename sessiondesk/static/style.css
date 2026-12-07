@@ -39,3 +39,16 @@
 .embedded-player #player-tabs,.embedded-player #playerTabs,.embedded-player #closeAllTabs,.embedded-player .brand{display:none}
 .embedded-player .player-tabbar:not(:has(select:not([hidden]))){display:none}
 .embedded-player .player-tabbar{min-height:auto;height:auto}
+
+/* Keep the display clear while retaining keyboard access to map tools. */
+.map-player{position:relative}
+.player-tools{position:absolute;right:.5rem;top:3.3rem;z-index:4;background:var(--panel);border-radius:.4rem}
+.embedded-player .player-tools{top:.4rem}
+.player-tools summary,.token-controls summary,details[data-editor-fold] summary{cursor:pointer;padding:.4rem .6rem}
+.player-tools .toolbar{display:grid;grid-template-columns:repeat(2,auto);max-width:13rem}
+.workspace-player{display:grid;grid-template-rows:auto minmax(0,1fr);grid-template-columns:auto minmax(0,1fr)}
+.workspace-player>.toolbar{padding:.15rem .45rem}
+.workspace-player>.toolbar .brand img{width:18px;height:18px}
+.workspace-player>.tabs{padding:.15rem .3rem;min-height:32px}
+.workspace-player>.workspace-player-stage{grid-column:1/-1}
+.inspector,.campaign-room{overscroll-behavior:contain}

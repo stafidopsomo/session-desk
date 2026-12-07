@@ -1,4 +1,5 @@
 """Loopback HTTP with per-instance DM/player capabilities and bounded routes."""
+from functools import lru_cache
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -14,16 +15,45 @@ from urllib.parse import parse_qs, urlsplit, unquote
 import uuid
 
 from . import __version__
-from .importer import Library, MAX_IMAGE, UserError, confined
+from .importer import Library, MAX_IMAGE, UserError, confined, plain, read_json
 from .library_setup import LibrarySetup
 from .updates import Updater, activate_application
 from .preferences import Preferences
 from .presentation import PREPARED, PREPARED_PRESENT, Presentation
-from .remote import RemoteHost
 from .jobs import TransferJobs
 from .transfers import CHUNK, MAX_BACKUP
 
 STATIC = Path(__file__).parent / "static"
+
+
+@lru_cache(maxsize=8)
+def reference_book(path, modified, size, kind, source):
+    chapters, _ = Library.unpack_chapters(read_json(path), kind, source)
+    by_path, by_key, images = {}, {}, {}
+    def visit(node, trail, anchor, counts):
+        if isinstance(node, dict):
+            if node.get('type') == 'image':
+                href = node.get('href')
+                images[trail] = href.get('path') if isinstance(href, dict) else None
+                return
+            title = plain(node.get('name') or node.get('caption') or '')
+            if title:
+                occurrence = counts.get(title.casefold(), 0)
+                counts[title.casefold()] = occurrence + 1
+                anchor = (title, occurrence)
+            key = str(node.get('id', ''))
+            by_path[trail] = (key, anchor, node.get("type", "entries"), title)
+            if key:
+                by_key[(trail[0], key)] = anchor if (trail[0], key) not in by_key else None
+            for field, child in node.items():
+                if field not in ('mapParent','href','mapRegions') and isinstance(child, (dict,list)):
+                    visit(child, trail+(field,), anchor, counts)
+        elif isinstance(node, list):
+            for i, child in enumerate(node):
+                visit(child, trail+(i,), anchor, counts)
+    for index, chapter in enumerate(chapters):
+        visit(chapter, (index,), None, {})
+    return chapters, by_path, by_key, images
 
 
 class Application:
@@ -36,7 +66,6 @@ class Application:
         self.started = time.monotonic()
         self.setup = LibrarySetup(store.root)
         self.preferences = Preferences(store.root)
-        self.remote = RemoteHost(store.root)
         self.lock = threading.RLock()
         self.picker_lock = threading.Lock()
         self.server = None
@@ -53,8 +82,6 @@ class Application:
 
     def close(self):
         self.transfers.close()
-        try:self.remote.shutdown()
-        except UserError:pass
 
 
     def start_import(self, payload):
@@ -143,6 +170,47 @@ class Application:
                 continue
         return {'path': '', 'images': '', 'available': False}
 
+    def apply_reference_book(self, wid, graph, language):
+        if graph.get('source_document') is False:
+            return
+        kind = 'book' if graph.get('source_kind') == 'book' else 'adventure'
+        source = graph['source']
+        try:
+            path, _ = self.reference_file(wid, f'data/{kind}/{kind}-{source.lower()}.json')
+            stat = path.stat()
+            chapters, paths, keys, images = reference_book(path, stat.st_mtime_ns, stat.st_size, kind, source)
+        except (OSError, ValueError, UserError):
+            if language == 'en':
+                graph['book_language_fallback'] = True
+            return
+        compatible = (bool(graph.get('book')) and len(graph['book']) == len(chapters)
+                      and all(images.get(tuple(m['path'])) == m.get('source_path')
+                              for m in graph['maps'] + graph['pictures'] if m.get('path')))
+        original_titles = {}
+        for entry in graph['entries']:
+            key = entry.get('key', '')
+            match = paths.get(tuple(entry.get('path', [])))
+            if match and match[0] == key and match[2] == entry.get('entry_type', 'entries'):
+                anchor = match[1]
+                if match[3]:
+                    original_titles[entry['id']] = match[3]
+            else:
+                anchor = keys.get((entry['chapter'], key))
+                compatible = False
+            entry['reference_heading'] = anchor[0] if anchor else ''
+            entry['reference_occurrence'] = anchor[1] if anchor else 0
+        if language != 'en':
+            return
+        if not compatible:
+            graph['book_language_fallback'] = True
+            return
+        graph['book'] = chapters
+        for entry in graph['entries']:
+            entry['name'] = original_titles.get(entry['id'], entry['name'])
+        for media in graph['maps']:
+            for region in media['regions']:
+                region['name'] = original_titles.get(region.get('entry'), region['name'])
+
     def reference_file(self, wid, name):
         self.store.folder(wid)
         selection = self.preferences.read().get('sources', {}).get(wid, {})
@@ -188,7 +256,6 @@ class Application:
 
     def should_exit(self, now=None):
         now = time.monotonic() if now is None else now
-        if self.remote.config.get('enabled'):return False
         with self.lock:
             if any(not c["closed"] and now - c["seen"] < 90 for c in self.clients.values()):
                 self.no_clients_since = None
@@ -219,7 +286,13 @@ class Application:
             return {"ok": True}
         if path == "/api/bootstrap":
             return {"version": __version__, "workspaces": store.listing(),
-                    "ai": {"enabled": False, "available": False}, "player_token": self.player_token, 'recovered_operations': self.recovered}
+                    "ai": {"enabled": False, "available": False}, "book_language": self.preferences.read().get("book_language", "el"), "player_token": self.player_token, 'recovered_operations': self.recovered}
+        if path == '/api/preferences/book-language':
+            language = body.get('language')
+            if language not in ('en', 'el'):
+                raise UserError('Choose English or Greek.')
+            self.preferences.update('book_language', language)
+            return {'language': language}
         if path == "/api/player/presence":
             with self.lock:
                 return {'online': any(c.get('role') == 'player' and not c['closed']
@@ -295,6 +368,7 @@ class Application:
                     'original': module.get('original')}
         if path == "/api/adventure":
             graph = store.adventure(body["workspace"], body["adventure"])
+            self.apply_reference_book(body['workspace'], graph, self.preferences.read().get('book_language', 'el'))
             graph['reference_base'] = f"/reference/{body['workspace']}/{self.dm_token}/"
             return graph
         if path == "/api/library/defaults":
@@ -435,23 +509,13 @@ def make_server(app, port=0):
             self.body_remaining = None
             try:
                 origin = f"http://127.0.0.1:{self.server.server_port}"
-                local_origin=origin;remote_origin=app.remote.origin
-                allowed={local_origin}|({remote_origin} if remote_origin else set())
-                if self.headers.get('Host') not in {urlsplit(value).netloc for value in allowed}:
-                    return self.send(403, {'error':'Invalid host.'})
-                incoming=self.headers.get('Origin')
-                if incoming is not None and incoming not in allowed:
-                    return self.send(403, {'error':'Same-origin requests only.'})
-                if incoming:origin=incoming
-                elif self.headers.get('Host')!=urlsplit(local_origin).netloc:origin=remote_origin
+                if self.headers.get('Host') != urlsplit(origin).netloc:
+                    return self.send(403, {'error': 'Invalid host.'})
+                incoming = self.headers.get('Origin')
+                if incoming is not None and incoming != origin:
+                    return self.send(403, {'error': 'Same-origin requests only.'})
                 parsed = urlsplit(self.path)
                 path, query = parsed.path, parse_qs(parsed.query)
-                if path.startswith('/connect/') and self.command=='GET':
-                    key=app.remote.config.get('key','')
-                    if not app.remote.active or not key or not secrets.compare_digest(path.removeprefix('/connect/'),key):
-                        return self.send(401,{'error':'Remote link is unavailable. Copy a new link from Settings on the host.'})
-                    self.send_response(303);self.send_header('Location','/#dm='+app.dm_token)
-                    self.send_header('Cache-Control','no-store');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Length','0');self.end_headers();return
                 if path.startswith('/reference/') and self.command == 'GET':
                     parts = path.split('/',4)
                     if len(parts) != 5 or not secrets.compare_digest(parts[3], app.dm_token):
@@ -461,9 +525,9 @@ def make_server(app, port=0):
                     return self.send(200,file,mime,csp=csp)
                 if path.startswith('/campaign/'):
                     return self.prepared_dispatch(path, query, origin)
-                if self.command == "GET" and path in ("/", "/app.js", "/book.js", "/home.js", "/home.css", "/hero.svg", "/style.css", "/icon.svg", "/campaign.js", "/campaign.css", "/prepared-resources.js", "/presentation.js"):
+                if self.command == "GET" and path in ("/", "/app.js", "/map-stage.js", "/book.js", "/home.js", "/home.css", "/hero.svg", "/style.css", "/icon.svg", "/campaign.js", "/campaign.css", "/prepared-resources.js", "/presentation.js"):
                     filename = "index.html" if path == "/" else path[1:]
-                    mime = {"index.html": "text/html", "app.js": "text/javascript", "book.js": "text/javascript", "style.css": "text/css", "icon.svg": "image/svg+xml", "home.js":"text/javascript", "home.css":"text/css", "hero.svg":"image/svg+xml", "campaign.js":"text/javascript", "prepared-resources.js":"text/javascript", "campaign.css":"text/css", "presentation.js":"text/javascript"}[filename]
+                    mime = {"index.html": "text/html", "app.js": "text/javascript", "map-stage.js": "text/javascript", "book.js": "text/javascript", "style.css": "text/css", "icon.svg": "image/svg+xml", "home.js":"text/javascript", "home.css":"text/css", "hero.svg":"image/svg+xml", "campaign.js":"text/javascript", "prepared-resources.js":"text/javascript", "campaign.css":"text/css", "presentation.js":"text/javascript"}[filename]
                     csp = None
                     if path == "/" and query.get("view") == ["player"] and query.get("embed") == ["1"]:
                         csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
@@ -497,20 +561,6 @@ def make_server(app, port=0):
                         raise PermissionError('Workspace attachments are DM-only.')
                     return self.send(200, file, mime, attachment=attachment,
                                      filename=query.get('name',['attachment.bin'])[0])
-                if path.startswith('/api/remote/'):
-                    if not dm:raise PermissionError('DM-only hosting settings.')
-                    if self.command!='POST' or self.headers.get('Origin')!=local_origin or self.headers.get('Host')!=urlsplit(local_origin).netloc:
-                        raise PermissionError('Manage hosting from the laptop itself.')
-                    if self.headers.get_content_type()!='application/json' or not 0<int(self.headers.get('Content-Length','0'))<=1000:
-                        raise UserError('Invalid hosting request.')
-                    self.connection.settimeout(10)
-                    self.rfile.read(int(self.headers.get('Content-Length','0')));self.body_consumed=True
-                    if path=='/api/remote/status':return self.send(200,app.remote.status())
-                    if path=='/api/remote/enable':return self.send(200,app.remote.start(self.server.server_port))
-                    if path=='/api/remote/disable':return self.send(200,app.remote.stop())
-                    raise UserError('Unknown hosting action.')
-                if path=='/api/pick-folder' and origin!=local_origin:
-                    raise UserError('Choose folders on the host laptop, or enter a folder path on that laptop.')
                 if self.command != "POST" or not path.startswith("/api/"):
                     return self.send(404, {"error": "Not found."})
                 if self.headers.get("Origin") != origin:
@@ -544,7 +594,6 @@ def make_server(app, port=0):
                 if not isinstance(body, dict):
                     raise UserError("Expected a JSON object.")
                 result = app.api(path, body, not dm, self.command)
-                if path=='/api/bootstrap' and dm:result['remote_client']=origin!=local_origin
                 self.send(200, result)
             except PermissionError as exc:
                 self.send(403, {"error": str(exc)})

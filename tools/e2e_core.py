@@ -176,6 +176,8 @@ def run(exe=None, artifacts=None):
             expect(page.locator('.pinned-resources')).to_contain_text('Arrival platform')
             page.locator('#search').fill('')
             expect(page.locator('.pinned-resources')).to_contain_text('Arrival platform')
+            page.locator('details[data-editor-fold=translation] summary').click()
+            page.locator('#shared-note').fill('Unpublished map note')
             page.locator('#translation').fill('Unsaved original browser draft')
             page.locator('.book-navigation').get_by_role('button',name='Evening sky',exact=False).click()
             page.locator('.pinned-resources').get_by_role('button',name='Arrival platform',exact=True).click()
@@ -184,7 +186,10 @@ def run(exe=None, artifacts=None):
             page.locator('.book-navigation').get_by_role('button',name='Observatory floor',exact=False).click()
             page.locator('#region-select').select_option(index=1)
             expect(page.locator('#translation')).to_have_value('Unsaved original browser draft')
+            expect(page.locator('#shared-note')).to_have_value('Unpublished map note')
+            assert not call(ready,'session',scope)['notes']
             page.locator('#translation').fill("Ένα ήσυχο παρατηρητήριο κάτω από γυάλινη στέγη.")
+            page.locator('details[data-editor-fold=notes] summary').click()
             page.locator('#private-notes').fill("Private browser note")
             page.get_by_role("checkbox",name="Reviewed and approved").check()
             page.get_by_role("button",name="Save preparation").click()
@@ -277,6 +282,7 @@ def run(exe=None, artifacts=None):
             page.locator('#shared-note').fill("The platform is clear.")
             page.get_by_role("button",name="Save shared note").click()
             expect(player.locator('#player-note')).to_have_text("The platform is clear.")
+            player.locator(".player-tools summary").click()
             player.get_by_role("button",name="Draw",exact=True).click()
             box=player.locator('#stage').bounding_box();x,y=box['x']+box['width']/2,box['y']+box['height']/2
             player.mouse.move(x,y);player.mouse.down();player.mouse.move(x+40,y+30,steps=6)
@@ -294,7 +300,8 @@ def run(exe=None, artifacts=None):
             player.get_by_role("button",name="Observatory floor",exact=True).click()
             expect(player.locator('#player-tabs .tab.active')).to_contain_text("Observatory floor")
             page.get_by_role("button",name="Settings",exact=True).click()
-            expect(page.get_by_role("switch",name="AI")).to_be_disabled()
+            expect(page.get_by_role('switch', name='AI')).to_have_count(0)
+            expect(page.locator('#book-language')).to_have_value('el')
             page.locator('#text-size').fill('125')
             assert page.locator('#settings').bounding_box()['width'] == 300
             page.get_by_role("button",name="Settings",exact=True).click()

@@ -43,10 +43,6 @@ period. Do not delete your workspace folder when replacing application files.
 REFERENCE BOOKS: Add source → Reference books → choose/import. Sources use the
 same Resources tabs, title search, pins and preparation. PDFs remain unsupported.
 
-PRIVATE HOSTING: Install/sign in to Tailscale on both PCs. On the laptop, use
-Settings → Private hosting → Enable → Copy DM link. Open that private link on
-the other PC. Both use the same laptop workspace. Keep the laptop awake and
-connected. Hosting keeps the app running after browser windows close; Quit stops
-it. Launch Session Desk after reboot to resume. Disable hosting revokes its link.
-First HTTPS certificate setup may take longer. Remote folder paths refer to the
-host laptop. This feature does not copy/synchronise databases or enable Funnel.
+BOOK LANGUAGE: Under Settings, select Greek to use an imported translation
+or English to read the matching original in your local reference library.
+The selection keeps the same room, notes and map.

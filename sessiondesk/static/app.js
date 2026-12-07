@@ -1,3 +1,4 @@
+import {MapStage} from './map-stage.js';
 import {bookContext,renderSource} from './book.js';
 import {mountHome} from './home.js';
 import {campaignContains,campaignContents,listResourceSources,findPreparedSource} from './campaign.js';
@@ -13,12 +14,16 @@ const isPlayer = params.get('view') === 'player' || fragment.has('player');
 const tokenKey = isPlayer ? 'playerToken' : 'dmToken';
 const token = fragment.get(isPlayer ? 'player' : 'dm') || sessionStorage.getItem(tokenKey) || '';
 if (token) sessionStorage.setItem(tokenKey, token);
-if (isPlayer) { sessionStorage.removeItem('dmToken'); window.opener = null; }
+if (isPlayer) {
+  sessionStorage.removeItem('dmToken');
+  for(const key of Object.keys(sessionStorage))if(key.startsWith('["resource-draft",'))sessionStorage.removeItem(key);
+  window.opener = null;
+}
 history.replaceState(null, '', location.pathname + location.search);
 const S = {wid:params.get('workspace'), aid:params.get('adventure'), boot:null, overview:null,
   graph:null, media:null, entry:null, region:null, view:'media', mode:'pan', radius:60,
   color:'#f3c76a', session:null, stage:null, search:'', pollBusy:false, boundary:[],
-  sourceOpen:false, drafts:{}, navOpen:new Set(), resourceType:'all'};
+  sourceOpen:false, navOpen:new Set(), resourceType:'all'};
 let toastTimer, activeTour=null, checkedUpdate=null, sharedPlayerWindow=null;
 const tourPhaseKey=phase=>`${S.wid}:${phase}:${phase==='adventure'?S.aid||'':''}`;
 function toast(text) {
@@ -55,11 +60,30 @@ function breadcrumbs(entry) {
 }
 function pinned(kind,id) { return (S.graph.pins||[]).some(p=>p.kind===kind&&p.id===id); }
 function pinButton(kind,id) { return button('pin',pinned(kind,id)?'Unpin':'Pin resource','quiet',`data-kind="${kind}" data-id="${id}"`); }
-function capturePreparation() {
-  const form=$('form[data-form="preparation"]');if(!form?.dataset.entry)return;
-  S.drafts[form.dataset.entry]={translation:$('[name=translation]',form).value,notes:$('[name=notes]',form).value,
-    status:$('[name=approved]',form).checked?'approved':'draft'};
+function draftKey(kind, id) { return JSON.stringify(['resource-draft',S.wid,S.aid,kind,id]); }
+function readDraft(key) {
+  try {return JSON.parse(sessionStorage.getItem(key));} catch {return null;}
 }
+function storeDraft(key, value) {
+  try {sessionStorage.setItem(key,JSON.stringify(value));} catch {toast('Browser draft storage is full. Save your changes before leaving.');}
+}
+function capturePreparation() {
+  const form=$('form[data-form="preparation"]');
+  if(form?.dataset.dirty==='true')storeDraft(form.dataset.key,{
+    translation:form.elements.translation.value,notes:form.elements.notes.value,
+    status:form.elements.approved.checked?'approved':'draft'
+  });
+}
+document.addEventListener('input',e=>{
+  const field=e.target;
+  const form=field.closest('form[data-form="preparation"]');
+  if(form){form.dataset.dirty='true';capturePreparation();}
+  if(field.id==='shared-note')storeDraft(field.dataset.key,field.value);
+});
+const editorFolds=new Map();
+document.addEventListener('toggle',event=>{
+  if(event.target.matches('details[data-editor-fold]'))editorFolds.set(event.target.dataset.editorFold,event.target.open);
+},true);
 const button = (action, text, klass = '', extra = '') => `<button type="button" data-action="${action}" class="${klass}" ${extra}>${text}</button>`;
 function header() {
   return `<header class="top"><div class="brand"><img src="/icon.svg" alt="">Session Desk</div>
@@ -73,21 +97,46 @@ function showSettings() {
   panel.innerHTML = `<h2>Settings</h2><h3>Display</h3><label for="text-size">DM text size</label>
     <input id="text-size" type="range" min="85" max="150" value="${localStorage.getItem('textSize') || 100}">
     <label class="check"><input id="density" type="checkbox" ${document.body.classList.contains('dense') ? 'checked' : ''}>Compact layout</label>
-    <hr><h3>Private hosting</h3><div id="remote-info" role="status"></div><hr><h3>AI</h3><label class="check"><input type="checkbox" role="switch" aria-label="AI" disabled>Off</label>
-    <p class="muted">AI preparation is unavailable in this build. Import, edit, review and play without a provider.</p>
+    <label for="book-language">Book language</label>
+    <select id="book-language">
+      <option value="el" ${S.boot?.book_language!=='en'?'selected':''}>Greek (when imported)</option>
+      <option value="en" ${S.boot?.book_language==='en'?'selected':''}>English (original source)</option>
+    </select>
+    <p class="muted" id="book-language-status" role="status">${S.graph?.book_language_fallback?'English source unavailable for this book. Showing imported text.':'Uses the translation already imported or the connected English source.'}</p>
     <hr>${S.wid?`<p>${button('quick-tour','Quick tour','quiet')}</p>`:''}<h3>Updates</h3><p>${button('check-update','Check for updates','quiet')}</p><div id="update-info" role="status"></div><small>${esc(S.boot?.version || 'Development build')} · Windows desktop</small><p>${button('quit', 'Quit app', 'quiet')}</p>`;
   document.body.append(panel);
-  if(S.boot?.remote_client)$('#remote-info').textContent='Connected to the host laptop. Manage hosting on that laptop.';else loadRemoteStatus();
+  $('#book-language').onchange=e=>changeBookLanguage(e.target);
   document.querySelector('[data-action=settings]')?.setAttribute('aria-expanded','true');
   $('#text-size').oninput = e => { document.documentElement.style.setProperty('--scale', e.target.value / 100); localStorage.setItem('textSize', e.target.value); };
   $('#density').onchange = e => { document.body.classList.toggle('dense', e.target.checked); localStorage.setItem('density', String(e.target.checked)); };
 }
-async function loadRemoteStatus(value){
-  const info=$('#remote-info');if(!info)return;
+async function changeBookLanguage(select){
+  const wid=S.wid,aid=S.aid;
+  select.disabled=true;
+  const status=$('#book-language-status');
   try{
-    const state=value||await request('remote/status');if(!info.isConnected)return;
-    info.innerHTML=`<p>${state.online?'Private hosting is on. The app keeps running when browser windows close.':'Open this workspace from another computer through Tailscale.'}</p><p class="muted">The host laptop must stay awake and connected. Both computers need Tailscale. The DM link grants editing access.</p>${state.error?`<p>${esc(state.error)}</p>`:''}<div class="row">${button('remote-enable',state.online?'Reconnect':'Enable private hosting','quiet')}${state.enabled?button('remote-disable','Disable hosting','quiet'):''}</div>${state.url?`<label>Private DM link<input id="remote-link" type="password" readonly value="${esc(state.url)}"></label>${button('remote-copy','Copy DM link','quiet')}`:''}`;
-  }catch(e){if(info.isConnected)info.textContent=e.message;}
+    const result=await request('preferences/book-language',{language:select.value});
+    S.boot.book_language=result.language;
+    if(!aid)return;
+    const graph=await request('adventure',{workspace:wid,adventure:aid});
+    if(S.wid!==wid||S.aid!==aid)return;
+    capturePreparation();
+    S.graph=graph;
+    renderSidebar();
+    const inspector=$('#inspector'),scroll=inspector?.scrollTop;
+    if(S.stage){
+      S.stage.media=selectedMedia();
+      renderInspector();
+      S.stage.paint();
+    }else{
+      const reader=$('.sourceview');
+      if(reader)reader.innerHTML=bookUpgradeHint()+renderSource(selectedEntry(),sourceContext());
+      renderInspector();
+    }
+    if(inspector)inspector.scrollTop=scroll;
+    status.textContent=graph.book_language_fallback?'English source unavailable for this book. Showing imported text.':'Book language updated.';
+  }catch(e){select.value=S.boot.book_language;status.textContent=e.message;}
+  finally{select.disabled=false;}
 }
 
 function closeSettings(){ $('#settings')?.remove();document.querySelector('[data-action=settings]')?.setAttribute('aria-expanded','false'); }
@@ -112,13 +161,20 @@ function visibilityStatus(){
   const badge=$('#visibility-status');if(!badge)return;
   const shown=S.session?.tabs?.some(t=>(typeof t==='string'?t:t.id)===m.id);
   let label=shown?'On player screen':'Not on player screen',state=shown?'visible':'off';
+  if(m.kind==='map'){
+    const saved=(S.session?.fog[m.id]||[]).some(op=>op.mode==='reveal');
+    const present=$('#inspector [data-action=present]'),covered=$('#inspector [data-action=present-covered]');
+    if(present)present.textContent=saved?'Present · resume saved fog':'Present to players · with fog';
+    if(covered)covered.hidden=!saved;
+    if(!shown&&saved)label+=' · saved reveals';
+  }
   if(shown&&m.kind==='map'){
-    const ops=S.session?.fog[m.id]||[];label=ops.length?'On player screen · fog active':'On player screen · fully hidden';state=ops.length?'partial':'hidden';
+    const ops=S.session?.fog[m.id]||[];label=ops.some(op=>op.mode==='reveal')?'On player screen · fog active':'On player screen · fully hidden';state=ops.some(op=>op.mode==='reveal')?'partial':'hidden';
     const r=selectedRegion(),stage=S.stage;
     if(r?.points?.length&&stage?.image&&stage.fogKey&&stage?.fog.width&&stage.media?.id===m.id){
-      const f=stage.fog.getContext('2d'),point=r.points.reduce((a,p)=>[a[0]+p[0]/r.points.length,a[1]+p[1]/r.points.length],[0,0]);
-      const x=Math.min(stage.fog.width-1,Math.max(0,Math.floor(point[0]*stage.fog.width/m.width))),y=Math.min(stage.fog.height-1,Math.max(0,Math.floor(point[1]*stage.fog.height/m.height)));
-      const hidden=f.getImageData(x,y,1,1).data[3]>127;label=hidden?'Selected area · hidden by fog':'Selected area · visible to players';state=hidden?'hidden':'visible';
+      const coverage=stage.roomCoverage(r);
+      label='Selected area · '+coverage;
+      state=coverage==='fully covered'?'hidden':coverage==='fully revealed'?'visible':'partial';
     }
   }
   if(S.stage?.drag&&!S.stage.drag.pan&&['reveal','hide'].includes(S.stage.drag.mode)){label='Brush preview · release to share';state='partial';}
@@ -222,7 +278,7 @@ async function openAdventure(aid,epoch=null) {
   if(epoch!==null&&(epoch!==previewEpoch||S.wid!==wid))return;
   S.aid=aid;S.graph=graph;S.session=session;
   S.media = dmMedia()[0]?.id || null;
-  S.entry = encounterEntries()[0]?.id || null; S.region = null; S.view = S.graph.source_kind==='book'?'text':S.media?'media':'text'; S.search = '';S.sourceOpen=false;S.drafts={};S.navOpen=new Set();S.resourceType='all';
+  S.entry = encounterEntries()[0]?.id || null; S.region = null; S.view = S.graph.source_kind==='book'?'text':S.media?'media':'text'; S.search = '';S.sourceOpen=false;S.navOpen=new Set();S.resourceType='all';
   renderAdventure();await showTour('adventure');
   if(preview){const u=new URL(location.href);if(u.searchParams.get('text'))openEntry(u.searchParams.get('text'));else if(u.searchParams.get('media'))openMedia(u.searchParams.get('media'));}
 }
@@ -284,7 +340,7 @@ function renderAdventure() {
 function renderContent() {
   disposeStage();
   $('#resource-content').innerHTML=S.view==='text'?`<article class="sourceview book-content">${bookUpgradeHint()}${renderSource(selectedEntry(),sourceContext())}</article>`:`${toolbar()}<div class="stage" id="stage"><canvas aria-label="Adventure map preview"></canvas></div>`;
-  if(S.view==='media'){S.stage=new Stage($('#stage'),false);S.stage.load(selectedMedia());}
+  if(S.view==='media'){S.stage=mountStage(false);S.stage.load(selectedMedia());}
   const brush=$('#brush');if(brush)brush.oninput=e=>{S.radius=+e.target.value;S.stage?.updateCursor();};
   renderInspector();updateSidebarSelection();
 }
@@ -314,13 +370,23 @@ function openMedia(id){if(preview)previewRoute({media:id,text:null},{render:fals
 function selectRegion(id){capturePreparation();S.region=id;const r=selectedRegion();if(r?.entry){S.entry=r.entry;S.sourceOpen=true;}renderInspector();updateSidebarSelection();S.stage?.paint();}
 function entryEditor(entry) {
   if (!entry) return '<p class="muted">Select an entry to prepare.</p>';
-  const prep = S.drafts[entry.id] || S.graph.preparation[entry.id] || {};
+  const key=draftKey('prep',entry.id);
+  const prep = readDraft(key) || S.graph.preparation[entry.id] || {};
   return `<div class="row spread"><h2>${esc(entry.name)}</h2>${pinButton('entry',entry.id)}</div><p class="breadcrumb">${esc(breadcrumbs(entry).join(' › '))}</p>
-    <form data-form="preparation" data-entry="${entry.id}"><label for="translation">Narration / translation</label><textarea id="translation" name="translation" rows="7">${esc(prep.translation || '')}</textarea>
-    <label for="private-notes">DM notes · private</label><textarea id="private-notes" name="notes" rows="5">${esc(prep.notes || '')}</textarea>
+    <form data-form="preparation" data-entry="${entry.id}" data-key="${esc(key)}"><details data-editor-fold="translation" ${editorFolds.get('translation')?'open':''}><summary>Narration / translation</summary><textarea aria-label="Narration / translation" id="translation" name="translation" rows="7">${esc(prep.translation || '')}</textarea>
+    </details><details data-editor-fold="notes" ${editorFolds.get('notes')?'open':''}><summary>DM notes · private</summary><textarea aria-label="DM notes · private" id="private-notes" name="notes" rows="5">${esc(prep.notes || '')}</textarea></details>
     <label class="check"><input type="checkbox" name="approved" ${prep.status === 'approved' ? 'checked' : ''}>Reviewed and approved</label>
     <button type="submit" class="primary">Save preparation</button></form>
     <p class="muted">Source names stay as imported. This form does not reveal anything to players.</p>`;
+}
+function tokenControls(map){
+  const tokens=S.session?.tokens?.[map.id]||[];
+  return `<details class="token-controls"><summary>Map tokens</summary>
+    <label>Name <input data-token-name maxlength="60" placeholder="Character or creature"></label>
+    <label>Type <select data-token-kind><option value="party">Player character</option><option value="foe">Enemy</option></select></label>
+    ${button('place-token','Place on map')}
+    ${tokens.length?`<label>Placed tokens <select data-token-list>${tokens.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>${button('remove-token','Remove selected','quiet')}`:''}
+  </details>`;
 }
 function renderInspector() {
   capturePreparation();
@@ -333,14 +399,14 @@ function renderInspector() {
     <p class="locator">${esc(resourceSubtitle('media',m))}</p><p id="visibility-status" class="visibility-status" role="status"></p>
     <p class="muted">${m.kind==='map'?'Present with fog, then reveal only what you choose. Check labels inside revealed areas before sharing.':'Present this picture when you want players to see it.'}</p>
     ${button('present',m.kind==='map'?'Present to players · with fog':'Present to players','primary')}
-    ${m.kind === 'map' ? `<hr><h3>Rooms / areas</h3><select id="region-select" aria-label="Select map region"><option value="">Choose a room or area</option>${m.regions.map(x => `<option value="${x.id}" ${r?.id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+    ${m.kind === 'map' ? `${button('present-covered','Start fully covered','quiet','hidden')}${tokenControls(m)}<hr><h3>Rooms / areas</h3><select id="region-select" aria-label="Select map region"><option value="">Choose a room or area</option>${m.regions.map(x => `<option value="${x.id}" ${r?.id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
     ${r ? `<h3 class="room-title">${esc(r.name)}</h3><div class="room-boundary"><span>Room boundary</span>
       ${S.mode==='boundary'?`${button('save-boundary','Save boundary')}${button('cancel-boundary','Cancel','quiet')}<p>Drag around the complete room edge on the map, release, then save.</p>`:button('boundary','Draw boundary','quiet')}
       </div><p><small>${r.points.length?'The current boundary is outlined on the map. Draw a replacement if needed.':'Draw the room edge to enable room reveal. The brush is also available.'}</small></p>
       ${button('reveal-region','Reveal room','',r.points.length ? '' : 'disabled')}${r.entry ? button('region-entry','Read / prepare source','quiet') : ''}` : '<p class="muted">Click a room to read it here. Selection does not reveal it.</p>'}
       <hr><div class="row">${button('show-map','Reveal whole map','quiet')}${button('reset-fog','Reset fog','quiet')}</div>` : ''}
     ${S.sourceOpen&&selectedEntry()?`<section id="room-source"><hr>${bookUpgradeHint()}<article class="book-content inline-source">${renderSource(selectedEntry(),sourceContext())}</article>${entryEditor(selectedEntry())}</section>`:''}
-    <hr><label for="shared-note">Shared player notes</label><textarea id="shared-note" rows="4">${esc(S.session?.notes[m.id] || '')}</textarea>${button('share-note','Save shared note')}
+    <hr><label for="shared-note">Shared player notes</label><textarea id="shared-note" data-key="${esc(draftKey('shared',m.id))}" rows="4">${esc(readDraft(draftKey('shared',m.id)) ?? S.session?.notes[m.id] ?? '')}</textarea>${button('share-note','Save shared note')}
     ${warnings()}`;
   visibilityStatus();
   const selector = $('#region-select'); if (selector) selector.onchange = e => selectRegion(e.target.value);
@@ -409,7 +475,6 @@ async function importDialog() {
 function existingSourceForm(path='',images='') {
   $('#source-form').innerHTML=`<form data-form="inspect"><label for="library-path">5e.tools library folder</label>
     <div class="row"><input name="path" id="library-path" required value="${esc(path)}" placeholder="Folder containing data/adventures.json">${button('pick-folder','Choose folder','quiet')}</div>
-    ${S.boot?.remote_client?'<p class="notice">These paths refer to folders on the host laptop. Select the source library there, or enter its host path below.</p>':''}
     <details><summary>Separate image folder · optional</summary><label for="image-path">Image library folder</label><input name="images" id="image-path" value="${esc(images)}" placeholder="Uses the library’s img folder"></details>
     <div class="row"><button type="submit" class="primary">Validate copy</button>${button('dismiss','Close','quiet')}</div></form>`;
   for(const input of $('#source-form').querySelectorAll('input'))input.addEventListener('input',()=>{
@@ -538,11 +603,6 @@ async function onAction(b) {
   if(b.dataset.action==='tour-back'&&activeTour){activeTour.index=Math.max(0,activeTour.index-1);return renderTour();}
   if(b.dataset.action==='tour-next'&&activeTour){if(activeTour.index===activeTour.steps.length-1)return finishTour();activeTour.index++;return renderTour();}
   const a = b.dataset.action, m = selectedMedia();
-  if(a==='remote-copy'){await navigator.clipboard.writeText($('#remote-link').value);toast('Private DM link copied. Open it on your other Tailscale computer.');return;}
-  if(a==='remote-enable'||a==='remote-disable'){
-    b.disabled=true;try{await loadRemoteStatus(await request(a==='remote-enable'?'remote/enable':'remote/disable'));}
-    catch(e){toast(e.message);await loadRemoteStatus();}finally{b.disabled=false;}return;
-  }
   if(a==='check-update'){
     b.disabled=true;const info=$('#update-info');info.textContent='Checking GitHub releases…';
     try{checkedUpdate=await request('update/check');if(!info.isConnected)return;
@@ -638,10 +698,24 @@ async function onAction(b) {
     if(preview)sharedPlayerWindow=playerWindow;
     return;
   }
+  if(a==='place-token'){
+    const name=$('[data-token-name]').value.trim();
+    if(!name){$('[data-token-name]').focus();return;}
+    S.stage.placement={name,kind:$('[data-token-kind]').value};
+    toast('Click the map to place '+name+'. Escape cancels.');return;
+  }
+  if(a==='remove-token'){
+    await sessionAction('token_remove',{token:$('[data-token-list]').value});
+    renderInspector();return;
+  }
+  if(a==='present-covered'){
+    if(confirm('Clear the saved reveals for this map and present it fully covered?'))await sessionAction('present',{with_fog:true,start_covered:true});
+    return;
+  }
   if (a === 'present') { await sessionAction('present',{with_fog:m?.kind==='map'}); toast('Presented. Open the player screen for your TV.'); return; }
   if (a === 'activate' || a === 'close') { await sessionAction(a,{media:b.dataset.id}); if (!isPlayer && a === 'activate') openMedia(b.dataset.id); return; }
   if (a === 'close-all') return sessionAction('close_all');
-  if (a === 'share-note') { await sessionAction('note',{text:$('#shared-note').value}); toast('Shared notes saved.'); return; }
+  if (a === 'share-note') { const input=$('#shared-note'),key=input.dataset.key,value=input.value;await sessionAction('note',{text:value});if(readDraft(key)===value)sessionStorage.removeItem(key); toast('Shared notes saved.'); return; }
   if (a === 'reset-fog') { if (!confirm('Cover this entire map again? Existing fog strokes will be cleared.')) return; return sessionAction('reset_fog'); }
   if (a === 'show-map') { if (!confirm('Reveal every detail of this map to players?')) return; return sessionAction('show_map'); }
   if (a === 'reveal-region') return sessionAction('reveal_region',{region:S.region});
@@ -680,9 +754,9 @@ document.addEventListener('submit', async e => {
       if(result){existingSourceForm(result.path);await validateSource();if(result.warnings?.length){const notice=document.createElement('p');notice.className='notice';notice.setAttribute('role','status');notice.textContent=result.warnings.join(' ');$('#source-status').append(notice);}}
     }
     if (form.dataset.form === 'preparation') {
-      const eid=form.dataset.entry;
+      const eid=form.dataset.entry,key=form.dataset.key,prior=sessionStorage.getItem(key),graph=S.graph;
       const saved = await request('prepare',{entry:eid,translation:data.translation,notes:data.notes,status:data.approved ? 'approved' : 'draft'});
-      S.graph.preparation[eid]=saved;delete S.drafts[eid];toast('Preparation saved.');
+      graph.preparation[eid]=saved;if(sessionStorage.getItem(key)===prior){sessionStorage.removeItem(key);delete form.dataset.dirty;}toast('Preparation saved.');
     }
     if (form.dataset.form === 'picture') { await request('media/add',{name:data.name,data:await fileBytes(data.file)}); dismiss(); S.graph=await request('adventure');renderSidebar();renderContent();toast('Picture imported. Review it before sharing.'); }
     if (form.dataset.form === 'restore') {
@@ -697,131 +771,16 @@ document.addEventListener('submit', async e => {
   } finally { submit.disabled=false; }
 });
 
-function inPolygon(points,x,y) {
-  let hit=false; for(let i=0,j=points.length-1;i<points.length;j=i++) {
-    const [xi,yi]=points[i], [xj,yj]=points[j];
-    if ((yi>y)!==(yj>y) && x < (xj-xi)*(y-yi)/(yj-yi)+xi) hit=!hit;
-  } return hit;
-}
-class Stage {
-  constructor(root,player) {
-    this.root=root; this.canvas=$('canvas',root); this.ctx=this.canvas.getContext('2d'); this.player=player;
-    this.image=null; this.media=null; this.scale=1; this.x=0; this.y=0; this.space=false; this.drag=null; this.ink=[];
-    this.pointer=null;this.cursor=document.createElement('div');this.cursor.className='brush-cursor';this.cursor.hidden=true;this.cursor.setAttribute('aria-hidden','true');root.append(this.cursor);
-    this.fog=document.createElement('canvas');this.previewFog=document.createElement('canvas');this.fogTexture=this.makeFogTexture();this.previewActive=false;this.pendingFog=false; this.fogKey=''; this.dead=false;
-    this.resize=new ResizeObserver(() => { this.size(); this.paint(); }); this.resize.observe(root); this.size();
-    this.keydown=e=>{ if(e.code==='Space' && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) { e.preventDefault(); this.space=true;this.updateCursor(); } };
-    this.keyup=e=>{if(e.code==='Space'){if(this.space)e.preventDefault();this.space=false;this.updateCursor();}}; this.blur=()=>{this.space=false;this.drag=null;this.previewActive=false;this.pointer=null;this.updateCursor();this.paint();};
-    window.addEventListener('keydown',this.keydown);window.addEventListener('keyup',this.keyup);window.addEventListener('blur',this.blur);
-    this.canvas.onpointerdown=e=>this.down(e);this.canvas.onpointermove=e=>this.move(e);this.canvas.onpointerup=e=>this.up(e);this.canvas.onpointercancel=()=>{this.drag=null;this.previewActive=false;this.pointer=null;this.updateCursor();this.paint();};
-    this.canvas.onpointerleave=()=>{if(!this.drag){this.pointer=null;this.updateCursor();}};
-    this.canvas.onwheel=e=>{e.preventDefault();this.zoom(e.deltaY<0?1.12:1/1.12);};
-  }
-  dispose(){this.dead=true;this.cursor.remove();this.resize.disconnect();window.removeEventListener('keydown',this.keydown);window.removeEventListener('keyup',this.keyup);window.removeEventListener('blur',this.blur);}
-  size(){const w=this.root.clientWidth,h=this.root.clientHeight;if(this.w&&this.image){this.x+=(w-this.w)/2;this.y+=(h-this.h)/2;}this.w=w;this.h=h;this.dpr=Math.min(devicePixelRatio||1,2);this.canvas.width=this.w*this.dpr;this.canvas.height=this.h*this.dpr;}
-  async load(media){
-    if(!media){this.media=null;this.image=null;this.paint();return;}
-    if(this.media?.id===media.id&&this.media.asset===media.asset&&this.media.width===media.width&&this.media.height===media.height){this.media=media;return;}
-    this.media=media;this.image=null;this.fogKey='';this.previewActive=false;this.ink=[];const image=new Image();
-    image.onload=()=>{if(this.dead||this.media?.id!==media.id||this.media.asset!==media.asset)return;this.image=image;this.fit();};
-    image.onerror=()=>toast('Image could not be decoded. Check the imported file.');image.src=asset(media);
-  }
-  fit(){if(!this.media)return;this.scale=Math.min(this.w/this.media.width,this.h/this.media.height)*.95;this.x=(this.w-this.media.width*this.scale)/2;this.y=(this.h-this.media.height*this.scale)/2;this.paint();}
-  zoom(factor){if(!this.media)return;const before=this.scale;this.scale=Math.max(.02,Math.min(15,this.scale*factor));const ratio=this.scale/before;this.x=this.w/2-(this.w/2-this.x)*ratio;this.y=this.h/2-(this.h/2-this.y)*ratio;this.paint();}
-  point(e){const r=this.canvas.getBoundingClientRect();return [(e.clientX-r.left-this.x)/this.scale,(e.clientY-r.top-this.y)/this.scale];}
-  rememberPointer(e){const rect=this.canvas.getBoundingClientRect();this.pointer=[e.clientX-rect.left,e.clientY-rect.top];}
-  updateCursor(){
-    const brush=!this.player&&this.media?.kind==='map'&&this.image&&['reveal','hide'].includes(S.mode)&&!this.space&&!this.drag?.pan;
-    const p=this.pointer,inside=p&&this.media&&p[0]>=this.x&&p[1]>=this.y&&p[0]<=this.x+this.media.width*this.scale&&p[1]<=this.y+this.media.height*this.scale;
-    this.cursor.hidden=!(brush&&inside);
-    if(!this.cursor.hidden){const diameter=S.radius*this.scale*2;Object.assign(this.cursor.style,{left:p[0]+'px',top:p[1]+'px',width:diameter+'px',height:diameter+'px'});this.cursor.classList.toggle('hide-brush',S.mode==='hide');}
-    this.canvas.style.cursor=this.space||S.mode==='pan'||this.drag?.pan?(this.drag?.pan?'grabbing':'grab'):!this.cursor.hidden?'none':'crosshair';
-  }
-  clamp(p){return [Math.max(0,Math.min(this.media.width,p[0])),Math.max(0,Math.min(this.media.height,p[1]))];}
-  down(e){
-    if(!this.media||!this.image)return; const pan=this.space||e.button===1||S.mode==='pan';const p=this.point(e);
-    if(!pan&&(p[0]<0||p[1]<0||p[0]>this.media.width||p[1]>this.media.height))return;
-    if(this.pendingFog&&!pan)return;
-    this.canvas.setPointerCapture(e.pointerId);this.drag={pan,x:e.clientX,y:e.clientY,start:[e.clientX,e.clientY],points:[this.clamp(p)],mode:S.mode};
-    this.rememberPointer(e);this.updateCursor();
-    if(!pan&&S.mode==='boundary')S.boundary=this.drag.points;
-    if(!pan&&!this.player&&['reveal','hide'].includes(S.mode)){this.startFogPreview();this.paint();}
-  }
-  move(e){
-    this.rememberPointer(e);
-    if(!this.drag){this.updateCursor();return;}
-    if(this.drag.pan){this.x+=e.clientX-this.drag.x;this.y+=e.clientY-this.drag.y;this.drag.x=e.clientX;this.drag.y=e.clientY;}
-    else if(this.drag.points.length<(this.drag.mode==='boundary'?2000:1000)){
-      this.drag.points.push(this.clamp(this.point(e)));if(this.drag.mode==='boundary')S.boundary=this.drag.points;
-      if(this.previewActive)this.extendFogPreview(this.drag.points.slice(-2));
-    }
-    this.paint();
-  }
-  async up(e){
-    const drag=this.drag;if(!drag)return;this.drag=null;this.rememberPointer(e);this.updateCursor();
-    if(this.canvas.hasPointerCapture(e.pointerId))this.canvas.releasePointerCapture(e.pointerId);
-    try {
-      if(drag.pan){
-        if(!this.player&&Math.hypot(e.clientX-drag.start[0],e.clientY-drag.start[1])<5){
-          const p=this.point(e);const r=this.media.regions.find(r=>inPolygon(r.points,...p));
-          if(r)selectRegion(r.id);
-        }return;
-      }
-      if(drag.mode==='boundary'&&!this.player){S.boundary=drag.points;this.paint();return;}
-      if(drag.mode==='pen'){const out=await request('ink',{media:this.media.id,action:'draw',points:drag.points,color:S.color});this.ink=out.strokes;this.paint();return;}
-      if(!this.player&&['reveal','hide'].includes(drag.mode)){this.pendingFog=true;try{await sessionAction('fog',{media:this.media.id,mode:drag.mode,points:drag.points,radius:S.radius});}finally{this.pendingFog=false;this.previewActive=false;this.fogKey='';this.paint();}}
-    }catch(error){toast(error.message);}
-  }
-  path(ctx,points){ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));}
-  stroke(ctx,stroke,radius){ctx.lineWidth=radius*2;ctx.lineCap='round';ctx.lineJoin='round';this.path(ctx,stroke.points);ctx.stroke();for(const p of [stroke.points[0],stroke.points.at(-1)]){ctx.beginPath();ctx.arc(...p,radius,0,Math.PI*2);ctx.fill();}}
-  makeFogTexture(){
-    const tile=document.createElement('canvas');tile.width=tile.height=192;const f=tile.getContext('2d');
-    f.fillStyle='#111823';f.fillRect(0,0,192,192);
-    const cloud=f.createRadialGradient(76,63,2,98,96,137);cloud.addColorStop(0,'#293342');cloud.addColorStop(.5,'#1b2532');cloud.addColorStop(1,'#111823');f.fillStyle=cloud;f.fillRect(0,0,192,192);
-    let seed=7351;for(let i=0;i<500;i++){seed=(seed*1664525+1013904223)>>>0;const x=seed%192;seed=(seed*1664525+1013904223)>>>0;const y=seed%192;f.fillStyle=i%2?'#b0c3d006':'#0000000a';f.fillRect(x,y,2,2);}
-    f.strokeStyle='#8da4bd08';f.lineWidth=1;for(let x=-192;x<384;x+=24){f.beginPath();f.moveTo(x,0);f.lineTo(x+192,192);f.stroke();}return tile;
-  }
-  buildFog(){
-    if(this.media?.kind!=='map')return;const ops=S.session?.fog[this.media.id]||[],key=JSON.stringify(ops);
-    if(key===this.fogKey)return;
-    const factor=Math.min(1,4096/Math.max(this.media.width,this.media.height));this.fog.width=Math.ceil(this.media.width*factor);this.fog.height=Math.ceil(this.media.height*factor);
-    const f=this.fog.getContext('2d');f.fillStyle=f.createPattern(this.fogTexture,'repeat');f.fillRect(0,0,this.fog.width,this.fog.height);f.scale(factor,factor);
-    for(const op of ops){f.globalCompositeOperation=op.mode==='reveal'?'destination-out':'source-over';f.fillStyle=f.strokeStyle=f.createPattern(this.fogTexture,'repeat');if(op.polygon){this.path(f,op.polygon);f.closePath();f.fill();}else this.stroke(f,op,op.radius);}
-    f.setTransform(1,0,0,1,0,0);f.globalCompositeOperation='source-over';this.fogKey=key;
-  }
-  startFogPreview(){
-    this.buildFog();this.previewFog.width=this.fog.width;this.previewFog.height=this.fog.height;
-    this.previewFog.getContext('2d').drawImage(this.fog,0,0);this.previewActive=true;this.extendFogPreview(this.drag.points);
-  }
-  extendFogPreview(points){
-    const f=this.previewFog.getContext('2d'),factor=this.previewFog.width/this.media.width;
-    f.save();f.scale(factor,factor);f.globalCompositeOperation=this.drag.mode==='reveal'?'destination-out':'source-over';f.fillStyle=f.strokeStyle=f.createPattern(this.fogTexture,'repeat');this.stroke(f,{points},S.radius);f.restore();
-  }
-  paint(){
-    this.updateCursor();
-    const c=this.ctx;c.setTransform(this.dpr,0,0,this.dpr,0,0);c.clearRect(0,0,this.w,this.h);
-    if(!this.media||!this.image){c.fillStyle='#a4adba';c.font='16px Segoe UI';c.textAlign='center';c.fillText(this.media?'Loading image…':'Waiting for the DM to present something.',this.w/2,this.h/2);return;}
-    c.save();c.translate(this.x,this.y);c.scale(this.scale,this.scale);c.drawImage(this.image,0,0,this.media.width,this.media.height);
-    if(this.media.kind==='map'){
-      this.buildFog();
-      c.globalAlpha=this.player?1:.64;c.drawImage(this.previewActive?this.previewFog:this.fog,0,0,this.media.width,this.media.height);c.globalAlpha=1;
-      if(!this.player){
-        for(const region of this.media.regions){if(!region.points.length)continue;this.path(c,region.points);c.closePath();c.lineWidth=(region.id===S.region?3:1)/this.scale;c.strokeStyle=region.id===S.region?'#f3c76a':'#78a7be88';c.stroke();}
-        if(S.mode==='boundary'&&S.boundary.length){this.path(c,S.boundary);if(!this.drag)c.closePath();c.strokeStyle='#f3c76a';c.fillStyle='#f3c76a22';c.lineWidth=2/this.scale;c.fill();c.stroke();}
-      }
-    }
-    for(const stroke of this.ink){c.strokeStyle=stroke.color;c.fillStyle=stroke.color;this.stroke(c,stroke,3/this.scale);}
-    if(this.drag&&!this.drag.pan&&this.drag.mode==='pen'){c.strokeStyle=S.color;c.fillStyle=S.color;this.stroke(c,this.drag,3/this.scale);}
-    c.restore();if(!this.player)visibilityStatus();
-  }
+function mountStage(player) {
+  return new MapStage($('#stage'),player,S,{sessionAction,selectRegion,toast,request,asset,renderInspector,visibilityStatus});
 }
 function playerShell(){
-  $('#app').innerHTML=`<main class="player"><div class="toolbar"><div class="brand"><img src="/icon.svg" alt="">Session Desk</div><span class="grow"></span>
+  $('#app').innerHTML=`<main class="player map-player"><details class="player-tools"><summary>Tools</summary><div class="toolbar">
     ${button('mode-pan','Pan','active')}${button('mode-pen','Draw')}
     <select id="pen-color" aria-label="Pen color"><option value="#f3c76a">Gold</option><option value="#e67070">Red</option><option value="#69b8ff">Blue</option><option value="#8bd6b1">Green</option></select>
-    ${button('clear-ink','Clear drawings')}${button('zoom-out','−','', 'aria-label="Zoom out"')}${button('fit','Fit')}${button('zoom-in','+','', 'aria-label="Zoom in"')}<span id="connection" class="offline"></span></div>
+    ${button('clear-ink','Clear drawings')}${button('zoom-out','−','', 'aria-label="Zoom out"')}${button('fit','Fit')}${button('zoom-in','+','', 'aria-label="Zoom in"')}</div></details><span id="connection" class="offline"></span>
     <div class="tabs" id="player-tabs"></div><div class="stage" id="stage"><canvas aria-label="Player presentation"></canvas></div><div class="shared-note" id="player-note" hidden></div></main>`;
-  $('#pen-color').onchange=e=>S.color=e.target.value;S.stage=new Stage($('#stage'),true);
+  $('#pen-color').onchange=e=>S.color=e.target.value;S.stage=mountStage(true);
 }
 function updateToolButtons(){document.querySelectorAll('[data-action^="mode-"]').forEach(b=>b.classList.toggle('active',b.dataset.action==='mode-'+S.mode));}
 function updatePlayer(){
@@ -903,6 +862,7 @@ function resourceTabs(){
 function resourceHeader(){
   return `<div class="resource-header">${header()}${resourceTabs()}</div>`;
 }
+const roomPanes='.inspector,.campaign-room';
 const resourcePanes='.library,.inspector,.campaign-index,.campaign-room,.campaign-reading,.sourceview,#resource-content';
 const paneScroll=new WeakMap();
 let headerSettlingUntil=0;
@@ -924,8 +884,9 @@ function onResourceScroll(event){
   if(!(pane instanceof Element)||!pane.matches(resourcePanes))return;
   const position=pane.scrollTop,previous=paneScroll.get(pane)??0;
   paneScroll.set(pane,position);
-  if(position!==previous&&performance.now()>=headerSettlingUntil)
-    setResourceHeaderCollapsed(position>previous);
+  if(position===previous||performance.now()<headerSettlingUntil)return;
+  if(position>previous)setResourceHeaderCollapsed(true);
+  else if(!pane.matches(roomPanes)||position<=1)setResourceHeaderCollapsed(false);
 }
 // Move the DOM node after saving so the open map and its inspector stay mounted.
 async function moveResourceTab(source,target,after){
@@ -1067,8 +1028,10 @@ if(preview){
   window.addEventListener('resize',measureResourceHeader);
   document.addEventListener('scroll',onResourceScroll,{capture:true,passive:true});
   document.addEventListener('wheel',event=>{
-    if(event.deltaY<0&&!event.ctrlKey&&Math.abs(event.deltaY)>Math.abs(event.deltaX)
-      &&event.target.closest(resourcePanes)&&!event.target.closest('canvas,input,select,textarea')){
+    const pane=event.target.closest(resourcePanes);
+    if(!pane||event.ctrlKey||Math.abs(event.deltaY)<=Math.abs(event.deltaX)
+      ||event.target.closest('canvas,input,select,textarea'))return;
+    if(event.deltaY<0&&(!pane.matches(roomPanes)||pane.scrollTop<=1)){
       setResourceHeaderCollapsed(false);
     }
   },{passive:true});

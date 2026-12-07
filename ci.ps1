@@ -17,6 +17,7 @@ if (-not $SkipInstall) {
 }
 Invoke-Checked $Python @('-m','unittest','discover','-s','tests','-v')
 Invoke-Checked 'node' @('--check','sessiondesk/static/app.js')
+Invoke-Checked 'node' @('--check','sessiondesk/static/map-stage.js')
 Invoke-Checked 'node' @('--check','sessiondesk/static/home.js')
 Invoke-Checked 'node' @('--check','sessiondesk/static/campaign.js')
 Invoke-Checked 'node' @('--check','sessiondesk/static/prepared-resources.js')

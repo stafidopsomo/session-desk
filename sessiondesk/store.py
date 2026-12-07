@@ -30,6 +30,47 @@ def string(value, maximum=100000):
     return value
 
 
+def token_position(media, x, y):
+    if (type(x) not in (int, float) or not 0 <= x <= media['width']
+            or type(y) not in (int, float) or not 0 <= y <= media['height']):
+        raise UserError('Place the token inside the map.')
+    return {'x': x, 'y': y}
+
+
+def revealed_at(x, y, operations):
+    """The last fog stroke covering the token center controls its visibility."""
+    for op in reversed(operations):
+        points = op.get('polygon')
+        if points:
+            inside = False
+            ax, ay = points[-1]
+            for bx, by in points:
+                if (ay > y) != (by > y) and x < ax + (bx-ax)*(y-ay)/(by-ay):
+                    inside = not inside
+                ax, ay = bx, by
+            if inside:
+                return op['mode'] == 'reveal'
+        else:
+            ax, ay = op['points'][0]
+            for bx, by in op['points']:
+                dx, dy = bx-ax, by-ay
+                length = dx*dx + dy*dy
+                t = max(0, min(1, ((x-ax)*dx+(y-ay)*dy)/length)) if length else 0
+                if (x-ax-t*dx)**2 + (y-ay-t*dy)**2 <= op['radius']**2:
+                    return op['mode'] == 'reveal'
+                ax, ay = bx, by
+    return False
+
+
+def validate_map_token(token, media):
+    if not isinstance(token, dict) or set(token) != {'id','name','kind','x','y'}:
+        raise UserError('Invalid map token.')
+    identifier(token['id'])
+    if token['kind'] not in ('party','foe') or not string(token['name'], 60).strip():
+        raise UserError('Choose a token name and type.')
+    token_position(media, token['x'], token['y'])
+
+
 def validate_campaign_library(value, source_ids, session_mode, get_source):
     if session_mode != 'campaign':
         raise UserError('Only campaign workspaces can group campaign sources.')
@@ -445,6 +486,9 @@ class Store:
         return {"tabs": tabs, "active": state["active"],
                 "fog": {k: v for k, v in state["fog"].items() if k in state["tabs"]},
                 "notes": {k: v for k, v in state["notes"].items() if k in state["tabs"]},
+                "tokens": {mid: [t for t in tokens if t['kind'] == 'party' or
+                                 revealed_at(t['x'], t['y'], state['fog'].get(mid, []))]
+                           for mid, tokens in state.get("tokens", {}).items() if mid in media and mid in state["tabs"]},
                 "revision": state["revision"]}
 
     def session_action(self, wid, aid, payload, player=False):
@@ -454,7 +498,7 @@ class Store:
                 raise UserError("Adventure not found.")
             state = self.get(conn, "session:" + aid, self.empty_session())
             action, mid = payload.get("action"), payload.get("media")
-            if player and action not in ("activate", "close", "close_all"):
+            if player and action not in ("activate", "close", "close_all", "token_move"):
                 raise UserError("Only the DM controls visibility and shared notes.")
             media = next((x for x in graph["maps"] + graph["pictures"] if x["id"] == mid), None)
             if action not in ("close_all",) and not media:
@@ -465,6 +509,8 @@ class Store:
                     self.put(conn, 'adventure:' + aid, graph)
                 if not media["player_safe"]:
                     raise UserError("Use Present with fog to open this map covered.")
+                if media["kind"] == "map" and payload.get("start_covered") is True:
+                    state["fog"][mid] = []
                 if mid not in state["tabs"]:
                     state["tabs"].append(mid)
                 state["active"] = mid
@@ -478,6 +524,26 @@ class Store:
                     state["active"] = next(iter(state["tabs"]), None)
             elif action == "close_all":
                 state["tabs"], state["active"] = [], None
+            elif action in ("token_add", "token_move", "token_remove"):
+                if media['kind'] != 'map' or (player and (mid not in state['tabs'] or not media['player_safe'])):
+                    raise UserError('Choose an available map.')
+                tokens = state.setdefault('tokens', {}).setdefault(mid, [])
+                if action == 'token_add':
+                    if len(tokens) >= 100:
+                        raise UserError('This map already has 100 tokens.')
+                    token = {'id': str(uuid.uuid4()), 'kind': payload.get('kind'),
+                             'name': string(payload.get('name'), 60).strip(),
+                             **token_position(media, payload.get('x'), payload.get('y'))}
+                    validate_map_token(token, media)
+                    tokens.append(token)
+                else:
+                    token = next((t for t in tokens if t['id'] == payload.get('token')), None)
+                    if token is None or (player and token['kind'] != 'party'):
+                        raise UserError('This token cannot be moved here.')
+                    if action == 'token_remove':
+                        tokens.remove(token)
+                    else:
+                        token.update(token_position(media, payload.get('x'), payload.get('y')))
             elif action == "note":
                 state["notes"][mid] = string(payload.get("text", ""), 20000)
             elif action in ("fog", "reveal_region", "reset_fog", "show_map"):
@@ -698,6 +764,15 @@ class Store:
                 if mid not in media:
                     raise UserError("Unknown shared-note image.")
                 string(note, 20000)
+            if not isinstance(value.get('tokens', {}), dict):
+                raise UserError('Invalid map token collection.')
+            for mid, tokens in value.get('tokens', {}).items():
+                if mid not in media or media[mid]['kind'] != 'map' or not isinstance(tokens,list) or len(tokens)>100:
+                    raise UserError('Invalid map token list.')
+                for token in tokens:
+                    validate_map_token(token, media[mid])
+                if len({t['id'] for t in tokens}) != len(tokens):
+                    raise UserError('Duplicate map token.')
             for mid, ops in value["fog"].items():
                 if mid not in media or not isinstance(ops, list) or len(ops) > 10000:
                     raise UserError("Invalid fog reference.")

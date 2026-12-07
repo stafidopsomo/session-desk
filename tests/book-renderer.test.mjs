@@ -71,3 +71,9 @@ test('unsupported references preserve authored names without invented source des
   assert.match(html,/Original unsupported reference/);
   assert.doesNotMatch(html,/href=/);
 });
+
+test('localized sections use the original heading and occurrence for the 5e.tools link',()=>{
+  const translated={...entry,name:'Local title',reference_heading:'Original alcove',reference_occurrence:1};
+  const ctx=bookContext({...graph,source:'DEMO',entries:[translated]},()=>'/synthetic.png');
+  assert.match(renderSource(translated,ctx),/adventure\.html#demo,0,original%20alcove,1"/);
+});
