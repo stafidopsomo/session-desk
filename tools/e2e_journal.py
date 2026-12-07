@@ -302,7 +302,7 @@ def run(exe=None,artifacts=None):
             expect(page.locator('.sourceview').get_by_role('link',name='Open source in 5e.tools',exact=False)).to_have_attribute('href',__import__('re').compile('book.html#demo,'))
             page.get_by_role('button',name='Settings',exact=True).click()
             expect(page.locator('#remote-info')).to_have_count(0)
-            expect(page.get_by_role('button',name='Enable private hosting',exact=True)).to_be_visible()
+            expect(page.get_by_role('button',name='Enable private hosting',exact=True)).to_have_count(0)
             page.get_by_role('button',name='Settings',exact=True).click()
             # A configured campaign has one visible source across native journal,
             # prepared maps, authored encounters and older saved encounters.

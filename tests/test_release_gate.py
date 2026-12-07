@@ -102,6 +102,9 @@ class ReleaseGateTests(unittest.TestCase):
         r['version']='0.3.2';r['publication']['scope']='workspace_player_campaign_library'
         self.assertEqual(self.check(r,version='0.3.2'),[])
         self.assertTrue(self.check(r,version='0.3.3'))
+        r['version']='0.3.3';r['publication']['scope']='local_reader_map_controls'
+        self.assertEqual(self.check(r,version='0.3.3'),[])
+        self.assertTrue(self.check(r,version='0.3.3'))
 
     def test_package_requires_clean_matching_provenance_and_every_file_hash(self):
         with tempfile.TemporaryDirectory() as temp:
