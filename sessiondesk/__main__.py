@@ -17,10 +17,8 @@ def instance_lock(root):
     """OS releases this lock after crashes; stale metadata never blocks a relaunch."""
     root.mkdir(parents=True, exist_ok=True)
     handle = (root / "instance.lock").open("a+b")
-    handle.seek(0)
-    if handle.read(1) == b"":
-        handle.write(b"0")
-        handle.flush()
+    # Windows file locks can extend beyond EOF. Reading the byte first would
+    # fail when another instance already holds the lock.
     handle.seek(0)
     try:
         if os.name == "nt":

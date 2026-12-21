@@ -53,3 +53,10 @@ html,body{min-height:100%}
 .campaign-archive{display:flex;color:#dce3ec}
 .campaign-archive summary{cursor:pointer;padding:.35rem .5rem}
 .campaign-archive .campaign-section{display:inline-block}
+
+.resource-desk{display:flex;align-items:center;gap:.45rem;min-height:2.5rem;padding:.2rem 1rem;overflow:auto;scrollbar-width:thin;border-bottom:1px solid var(--line,#343d47)}
+.resource-desk .desk-tab{display:inline-flex;align-items:center;flex:none}
+.resource-desk .source-tab{padding:.35rem .55rem}
+.resource-desk.receiving-resource{background:#332c20;outline:1px dashed #d5b36b;outline-offset:-2px}
+.library [draggable=true]{cursor:grab}
+.desk-tab-type{margin-inline-end:.4rem;color:#acb9c9;font-size:.73rem}

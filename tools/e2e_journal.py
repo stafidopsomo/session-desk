@@ -150,8 +150,18 @@ def run(exe=None,artifacts=None):
             assert map_page.locator('#preview-map').evaluate('canvas=>canvas===window.originalCanvas')
             assert not requests,requests
             map_page.remove_listener('request',observe_navigation)
-            index.hover();map_page.mouse.wheel(0,-240)
+            index.evaluate("pane=>{const filler=document.createElement('div');filler.id='test-tall-index';filler.style.height='1200px';pane.append(filler);pane.scrollTop=0}")
+            map_page.wait_for_timeout(250)
+            index.hover();map_page.mouse.wheel(0,500)
+            expect(header).to_have_class('resource-header is-collapsed')
+            map_page.wait_for_function("() => document.querySelector('.resource-header').getBoundingClientRect().bottom<=1")
+            index.hover();map_page.mouse.wheel(0,-40)
+            map_page.wait_for_function("() => document.querySelector('.campaign-index').scrollTop < 500")
+            assert index.evaluate("sidebar=>sidebar.scrollTop")>1
+            expect(header).to_have_class('resource-header is-collapsed')
+            map_page.mouse.wheel(0,-5000)
             expect(header).to_have_class('resource-header')
+            index.locator('#test-tall-index').evaluate('element=>element.remove()')
             map_page.wait_for_function("() => document.querySelector('.resource-header').getBoundingClientRect().top>=-1")
             map_page.locator('#preview-map').hover();map_page.mouse.wheel(0,140)
             expect(header).to_have_class('resource-header')
@@ -212,7 +222,26 @@ def run(exe=None,artifacts=None):
             imported=extra_graph['id']
             imported_map=next(m for m in extra_graph['maps'] if m.get('image_type')!='mapPlayer')
             map_page.get_by_label('Search adventure resources').fill(imported_map['name'])
-            map_page.locator('.library button[data-id="'+imported_map['id']+'"]').click()
+            map_entry=map_page.locator('.library button[data-id="'+imported_map['id']+'"]')
+            desk=map_page.get_by_role('navigation',name='DM resource tabs')
+            map_entry.drag_to(desk)
+            expect(desk.get_by_role('link', name=imported_map['name'], exact=True)).to_be_visible()
+            map_page.get_by_label('Search adventure resources').fill('Arrival platform')
+            map_page.locator('.search-results').get_by_role('button',name='Arrival platform',exact=False).first.drag_to(desk)
+            expect(desk.get_by_role('link',name='Arrival platform',exact=True)).to_be_visible()
+            loads=[]
+            def record_source_load(request):
+                if request.url.endswith(('/api/workspace','/api/adventure')):
+                    loads.append(request.url)
+            map_page.on('request',record_source_load)
+            desk.get_by_role('link',name='Arrival platform',exact=True).click()
+            expect(map_page.locator('.sourceview')).to_contain_text('A quiet platform under a glass roof.')
+            desk.get_by_role('link',name=imported_map['name'],exact=True).click()
+            expect(map_page.locator('#stage canvas')).to_be_visible()
+            assert not loads,loads
+            map_page.remove_listener('request',record_source_load)
+            desk.get_by_role('button',name='Close Arrival platform',exact=True).click()
+            expect(desk.get_by_role('link',name='Arrival platform',exact=True)).to_have_count(0)
             map_page.get_by_role('button',name='Present to players · with fog').click()
             imported_frame=player.frame_locator('iframe[src*="adventure='+imported+'"]')
             expect(imported_frame.locator('#stage canvas')).to_be_visible()

@@ -51,7 +51,7 @@ function isJournalChapter(chapter) {
 }
 function encounterEntries() { return S.graph.entries.filter(entry=>!isJournalChapter(entry.chapter)); }
 function sourceContext() { if(S.bookCtx?.graph!==S.graph)S.bookCtx=bookContext(S.graph,asset);return S.bookCtx; }
-function bookUpgradeHint(){return S.graph.book?'':'<p class="notice">Re-import this same adventure once to add the original book layout. Existing notes, boundaries and session are kept.</p>';}
+function bookUpgradeHint(){return S.graph?.book?'':'<p class="notice">Re-import this same adventure once to add the original book layout. Existing notes, boundaries and session are kept.</p>';}
 function breadcrumbs(entry) {
   const chain=[],seen=new Set();let current=entry;
   const entries=navigationIndex().entries;
@@ -255,13 +255,20 @@ document.addEventListener('keydown',e=>{if(activeTour&&e.key==='Escape'){e.preve
 let disposeHome = null;
 function disposeStage() { previewDispose?.();previewDispose=null;disposeHome?.(); disposeHome=null; S.stage?.dispose(); S.stage = null; }
 function home() {
+  ++previewEpoch;
   $('#app').classList.remove('workspace-shell');disposeStage();S.overview=null;S.graph=null;S.aid=null;S.wid=null;
   $('#app').innerHTML=header()+'<div id="home-root"></div>';
   disposeHome=mountHome($('#home-root'),{workspaces:S.boot.workspaces});
 }
 
 async function openWorkspace(wid) {
-  if(preview){S.wid=wid;S.overview=await request('workspace');return renderPreview();}
+  if(preview){
+    const epoch=++previewEpoch;
+    const overview=await request('workspace',{workspace:wid});
+    if(epoch!==previewEpoch)return;
+    S.wid=wid;S.overview=overview;
+    return renderPreview(true);
+  }
   S.wid = wid; S.overview = await request('workspace'); S.graph = null; S.aid = null; disposeStage();
   $('#app').innerHTML = header() + `<main class="home workspace-home"><p class="eyebrow">Workspace</p><h1>${esc(S.overview.meta.name)}</h1>
     <p>${esc(S.overview.meta.rules)} · Preparation language: ${esc(S.overview.meta.language)}</p>
@@ -279,8 +286,16 @@ async function openAdventure(aid,epoch=null) {
   S.aid=aid;S.graph=graph;S.session=session;
   S.media = dmMedia()[0]?.id || null;
   S.entry = encounterEntries()[0]?.id || null; S.region = null; S.view = S.graph.source_kind==='book'?'text':S.media?'media':'text'; S.search = '';S.sourceOpen=false;S.navOpen=new Set();S.resourceType='all';
-  renderAdventure();await showTour('adventure');
-  if(preview){const u=new URL(location.href);if(u.searchParams.get('text'))openEntry(u.searchParams.get('text'));else if(u.searchParams.get('media'))openMedia(u.searchParams.get('media'));}
+  if(preview)applyResourceSelection(Object.fromEntries(new URL(location.href).searchParams));
+  renderAdventure();
+  await showTour('adventure');
+}
+function applyResourceSelection({text,media}){
+  if(text&&S.graph.entries.some(entry=>entry.id===text)){
+    S.entry=text;S.view='text';S.sourceOpen=true;
+  }else if(media&&dmMedia().some(item=>item.id===media)){
+    S.media=media;S.region=null;S.mode='pan';S.view='media';S.sourceOpen=false;S.boundary=[];
+  }
 }
 function navigationIndex() {
   if(S.navigation?.graph===S.graph)return S.navigation;
@@ -300,7 +315,7 @@ function navigationChildren(parent=null) {
   return (children.get(parent)||[]).map(n=>{
     const nested=children.has(n.id),open=S.navOpen.has(n.id);
     const toggle=nested?button('toggle-group',open?'▾':'▸','group-toggle',`data-id="${n.id}" aria-expanded="${open}" aria-label="${open?'Collapse':'Expand'} ${esc(n.name)}"`):'<span class="group-spacer"></span>';
-    const label=button(n.kind,`${esc(n.name)}${resourceSubtitle(n.kind,n.item)?`<small class="resource-meta">${esc(resourceSubtitle(n.kind,n.item))}</small>`:''}`,'item'+(resourceActive(n.kind,n.id)?' active':''),`data-id="${n.id}" ${resourceActive(n.kind,n.id)?'aria-current="true"':''}`);
+    const label=button(n.kind,`${esc(n.name)}${resourceSubtitle(n.kind,n.item)?`<small class="resource-meta">${esc(resourceSubtitle(n.kind,n.item))}</small>`:''}`,'item'+(resourceActive(n.kind,n.id)?' active':''),`data-id="${n.id}" ${preview?'draggable="true"':''} ${resourceActive(n.kind,n.id)?'aria-current="true"':''}`);
     return `<div class="nav-node" data-node="${n.id}"><div class="nav-row">${toggle}${label}</div>${nested?`<div class="book-children" ${open?'':'hidden'}>${open?navigationChildren(n.id):''}</div>`:''}</div>`;
   }).join('');
 }
@@ -338,11 +353,12 @@ function renderAdventure() {
   setupInspectorResize();bindSearch();renderContent();renderTabs($('#dm-tabs'),S.session,false);
 }
 function renderContent() {
+  if(!S.graph||!$('#resource-content'))return;
   disposeStage();
   $('#resource-content').innerHTML=S.view==='text'?`<article class="sourceview book-content">${bookUpgradeHint()}${renderSource(selectedEntry(),sourceContext())}</article>`:`${toolbar()}<div class="stage" id="stage"><canvas aria-label="Adventure map preview"></canvas></div>`;
   if(S.view==='media'){S.stage=mountStage(false);S.stage.load(selectedMedia());}
   const brush=$('#brush');if(brush)brush.oninput=e=>{S.radius=+e.target.value;S.stage?.updateCursor();};
-  renderInspector();updateSidebarSelection();
+  renderInspector();updateSidebarSelection();updateResourceDesk();
 }
 function bindSearch() {
   const input = $('#search'); if (!input) return;
@@ -353,7 +369,7 @@ function bindSearch() {
   $('#resource-type').onchange=e=>{S.resourceType=e.target.value;renderSidebar();$('#resource-type').focus({preventScroll:true});};
 }
 function renderSidebar(){const root=$('.library');if(root){const scroll=root.scrollTop;root.innerHTML=library();bindSearch();updateSidebarSelection();root.scrollTop=scroll;}}
-function updateSidebarSelection(){for(const b of document.querySelectorAll('.library button[data-action="entry"],.library button[data-action="media"]')){const active=resourceActive(b.dataset.action,b.dataset.id);b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');}}
+function updateSidebarSelection(){for(const b of document.querySelectorAll('.library button[data-action="entry"],.library button[data-action="media"]')){b.draggable=preview;const active=resourceActive(b.dataset.action,b.dataset.id);b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');}}
 function toggleGroup(b) {
   const open=!S.navOpen.has(b.dataset.id),body=$('.book-children',b.closest('.nav-node'));
   if(open)S.navOpen.add(b.dataset.id);else S.navOpen.delete(b.dataset.id);
@@ -603,6 +619,15 @@ async function onAction(b) {
   if(b.dataset.action==='tour-back'&&activeTour){activeTour.index=Math.max(0,activeTour.index-1);return renderTour();}
   if(b.dataset.action==='tour-next'&&activeTour){if(activeTour.index===activeTour.steps.length-1)return finishTour();activeTour.index++;return renderTour();}
   const a = b.dataset.action, m = selectedMedia();
+  if(a==='keep-resource'){
+    const kind=S.view==='text'?'entry':'media';
+    keepResource(kind,kind==='entry'?S.entry:S.media);
+    return;
+  }
+  if(a==='close-resource'){
+    writeResourceDesk(readResourceDesk().filter(tab=>tab.id!==b.dataset.id||tab.aid!==b.dataset.adventure||tab.kind!==b.dataset.kind));
+    return;
+  }
   if(a==='check-update'){
     b.disabled=true;const info=$('#update-info');info.textContent='Checking GitHub releases…';
     try{checkedUpdate=await request('update/check');if(!info.isConnected)return;
@@ -859,10 +884,45 @@ function resourceTabs(){
   const remove=S.aid&&!campaignMember(S.aid)?button('remove-adventure',S.graph?.source_kind==='book'?'Remove reference book':'Remove adventure','quiet',`data-id="${S.aid}"`):'';
   return `<nav class="sectionnav resource-sources" aria-label="Resource sources"><div class="resource-source-links">${links.join('')}</div>${remove}</nav>${campaignContents(S.overview,selection,previewHref)}`;
 }
-function resourceHeader(){
-  return `<div class="resource-header">${header()}${resourceTabs()}</div>`;
+function readResourceDesk(){
+  try{
+    const tabs=JSON.parse(sessionStorage.getItem('dm-resources:'+S.wid)||'[]');
+    return tabs.filter(tab=>S.overview?.adventures.some(a=>a.id===tab.aid));
+  }catch{return [];}
 }
-const roomPanes='.inspector,.campaign-room';
+function writeResourceDesk(tabs){
+  sessionStorage.setItem('dm-resources:'+S.wid,JSON.stringify(tabs));
+  updateResourceDesk();
+}
+function keepResource(kind,id){
+  const item=kind==='entry'?S.graph?.entries.find(entry=>entry.id===id):dmMedia().find(media=>media.id===id);
+  if(!item||!S.aid)return;
+  const tabs=readResourceDesk();
+  if(tabs.some(tab=>tab.aid===S.aid&&tab.kind===kind&&tab.id===id))return;
+  tabs.push({aid:S.aid,kind,id,mediaKind:item.kind,title:kind==='entry'?cleanResourceTitle(item.name):mediaTitle(item)});
+  writeResourceDesk(tabs);
+}
+function resourceDeskContent(){
+  const tabs=readResourceDesk().map(tab=>{
+    const active=tab.aid===S.aid&&(tab.kind==='entry'?S.view==='text'&&S.entry===tab.id:S.view==='media'&&S.media===tab.id);
+    const href=previewHref({section:'resources',adventure:tab.aid,prepared:null,map:null,room:null,text:tab.kind==='entry'?tab.id:null,media:tab.kind==='media'?tab.id:null});
+    const type=tab.kind==='entry'?'Text':tab.mediaKind==='map'?'Map':'Image';
+    return `<span class="desk-tab"><a aria-label="${esc(tab.title)}" class="source-tab ${active?'active':''}" href="${esc(href)}" ${active?'aria-current="page"':''} title="${esc(type+' · '+tab.title)}"><small class="desk-tab-type">${type}</small>${esc(tab.title)}</a>${button('close-resource','×','quiet',`data-id="${esc(tab.id)}" data-kind="${tab.kind}" data-adventure="${esc(tab.aid)}" aria-label="Close ${esc(tab.title)}"`)}</span>`;
+  });
+  return tabs.join('')+(S.graph?button('keep-resource','+','quiet','aria-label="Keep current resource in a tab" title="Keep current resource in a tab"'):'')+(!tabs.length?'<span class="muted">Drag resources here to keep them open</span>':'');
+}
+function updateResourceDesk(){
+  const desk=$('.resource-desk');
+  if(!desk)return;
+  const scroll=desk.scrollLeft;
+  desk.innerHTML=resourceDeskContent();
+  desk.scrollLeft=scroll;
+  measureResourceHeader();
+}
+function resourceHeader(){
+  return `<div class="resource-header">${header()}${resourceTabs()}<nav class="resource-desk" aria-label="DM resource tabs">${resourceDeskContent()}</nav></div>`;
+}
+const nestedScrollPanes='.library,.campaign-index,.inspector,.campaign-room';
 const resourcePanes='.library,.inspector,.campaign-index,.campaign-room,.campaign-reading,.sourceview,#resource-content';
 const paneScroll=new WeakMap();
 let headerSettlingUntil=0;
@@ -886,7 +946,7 @@ function onResourceScroll(event){
   paneScroll.set(pane,position);
   if(position===previous||performance.now()<headerSettlingUntil)return;
   if(position>previous)setResourceHeaderCollapsed(true);
-  else if(!pane.matches(roomPanes)||position<=1)setResourceHeaderCollapsed(false);
+  else if(!pane.matches(nestedScrollPanes)||position<=1)setResourceHeaderCollapsed(false);
 }
 // Move the DOM node after saving so the open map and its inspector stay mounted.
 async function moveResourceTab(source,target,after){
@@ -907,8 +967,16 @@ async function moveResourceTab(source,target,after){
   }catch(error){toast(error.message);}
 }
 
-let draggedSource=null;
+let draggedSource=null,draggedResource=null;
+const resourceDrop='.resource-desk,.resource-sources';
 document.addEventListener('dragstart',event=>{
+  const resource=event.target.closest('.library [draggable="true"]');
+  if(resource){
+    draggedResource={aid:S.aid,kind:resource.dataset.action,id:resource.dataset.id};
+    event.dataTransfer.effectAllowed='copy';
+    event.dataTransfer.setData('text/plain',resource.textContent.trim());
+    return;
+  }
   const tab=event.target.closest('.source-tab[data-source-id]');
   if(!tab)return;
   draggedSource=tab;
@@ -926,6 +994,13 @@ function clearSourceDrop(){
   document.querySelector('[data-source-drop]')?.removeAttribute('data-source-drop');
 }
 document.addEventListener('dragover',event=>{
+  if(draggedResource&&event.target.closest(resourceDrop)){
+    event.preventDefault();
+    event.dataTransfer.dropEffect='copy';
+    $('.resource-desk')?.classList.add('receiving-resource');
+    return;
+  }
+  $('.resource-desk')?.classList.remove('receiving-resource');
   const spot=sourceDrop(event);
   clearSourceDrop();
   if(!spot)return;
@@ -937,11 +1012,20 @@ document.addEventListener('dragleave',event=>{
   if(!event.relatedTarget?.closest?.('.resource-source-links'))clearSourceDrop();
 });
 document.addEventListener('dragend',()=>{
+  draggedResource=null;
+  $('.resource-desk')?.classList.remove('receiving-resource');
   clearSourceDrop();
   draggedSource?.classList.remove('source-dragging');
   draggedSource=null;
 });
 document.addEventListener('drop',event=>{
+  if(draggedResource&&event.target.closest(resourceDrop)){
+    event.preventDefault();
+    if(draggedResource.aid===S.aid)keepResource(draggedResource.kind,draggedResource.id);
+    draggedResource=null;
+    $('.resource-desk')?.classList.remove('receiving-resource');
+    return;
+  }
   const spot=sourceDrop(event);
   if(!spot)return;
   event.preventDefault();
@@ -967,8 +1051,8 @@ function previewRoute(fields,options={}){
   const selection=Object.fromEntries(new URL(location.href).searchParams);if(selection.section==='resources')rememberResources(selection);
   if(options.render!==false)return renderPreview();
 }
-async function renderPreview(){
-  const epoch=++previewEpoch;disposeStage();S.graph=null;S.aid=null;S.stage=null;
+async function renderPreview(refresh=false){
+  const epoch=++previewEpoch;
   $('#app').classList.add('workspace-shell');
   const selection=Object.fromEntries(new URL(location.href).searchParams);
   const oneshot=S.overview.meta.session_mode==='oneshot';
@@ -980,7 +1064,19 @@ async function renderPreview(){
     rememberResources(selection);
   }
   history.replaceState(null,'',previewHref({workspace:S.wid,section,...Object.fromEntries(resourceFields.map(k=>[k,selection[k]||null]))}));
-  if(section==='resources'&&selection.adventure)return openAdventure(selection.adventure,epoch);
+  if(section==='resources'&&selection.adventure&&!refresh&&S.graph&&S.aid===selection.adventure){
+    if(selection.text&&S.view==='text'&&S.entry===selection.text||selection.media&&S.view==='media'&&S.media===selection.media)return;
+    capturePreparation();
+    applyResourceSelection(selection);
+    renderContent();
+    return;
+  }
+  disposeStage();S.graph=null;S.aid=null;
+  if(section==='resources'&&selection.adventure){
+    $('#app').innerHTML=resourceHeader()+'<main class="home" role="status">Loading resources…</main>';
+    measureResourceHeader();
+    return openAdventure(selection.adventure,epoch);
+  }
   const prepared=section==='resources'&&selection.prepared==='1';
   if(!prepared||$('#campaign-surface')?.dataset.preparedWorkspace!==S.wid){
     const inLibrary=section==='resources'||section==='book'&&campaignLibrary();
@@ -1004,10 +1100,7 @@ async function renderPreview(){
 function navigatePreview(url){
   const wid=url.searchParams.get('workspace');
   if(!wid){home();return;}
-  if(wid===S.wid&&$('#campaign-surface')?.dataset.preparedWorkspace===wid
-    &&url.searchParams.get('section')==='resources'&&url.searchParams.get('prepared')==='1'){
-    return renderPreview();
-  }
+  if(wid===S.wid&&S.overview)return renderPreview();
   return openWorkspace(wid);
 }
 if(preview){
@@ -1031,7 +1124,7 @@ if(preview){
     const pane=event.target.closest(resourcePanes);
     if(!pane||event.ctrlKey||Math.abs(event.deltaY)<=Math.abs(event.deltaX)
       ||event.target.closest('canvas,input,select,textarea'))return;
-    if(event.deltaY<0&&(!pane.matches(roomPanes)||pane.scrollTop<=1)){
+    if(event.deltaY<0&&(!pane.matches(nestedScrollPanes)||pane.scrollTop<=1)){
       setResourceHeaderCollapsed(false);
     }
   },{passive:true});

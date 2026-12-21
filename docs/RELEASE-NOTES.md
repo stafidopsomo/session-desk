@@ -1,12 +1,10 @@
-# Session Desk 0.3.3
+# Session Desk 0.3.4
 
 Regular Windows x64 release.
 
-- Scroll down in the map room panel to hide the header. Scroll up to the top of the room panel to bring it back.
-- Settings can switch between an imported Greek translation and a matching English book in the connected local 5e.tools library. Original-source links open the English heading.
-- Collapse narration and private DM notes independently. Unsubmitted private and shared notes survive navigation in the same browser tab.
-- Place character and enemy tokens from the DM map. Players can drag party tokens; enemies stay hidden until their location is revealed.
-- Player tools use a compact menu. Map presentation can resume saved fog or start fully covered. Selected rooms show full, partial, or no reveal.
-- Settings no longer includes AI or Tailscale. The app serves the local browser and local player screen.
+- Drag maps, pictures and text from Resources into the DM tab strip, or use the plus button to keep the current resource. Switch between saved map and text tabs without downloading the same adventure again.
+- The left Resources sidebar and the right room panel bring back the top bar when you scroll to the top of the panel.
+- Resource transitions render a single loading state. Rapid navigation keeps the latest selection and avoids stale reader errors.
+- On Windows, opening Session Desk again reuses the running instance.
 
-Use Settings → Check for updates → Download and install → Restart into update. The update uses your existing workspace data.
+Use Settings → Check for updates to install this release. Your workspaces carry forward.

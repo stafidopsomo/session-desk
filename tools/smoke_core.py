@@ -49,10 +49,11 @@ def launch(base, exe=None, data=None, auto_exit=False):
         # developer tools hidden, not a clean VM or a new Windows account.
         env["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32")
     command = [str(Path(exe).resolve())] if exe else [sys.executable,"-m","sessiondesk"]
-    command += ["--no-browser","--data-dir",str(data),"--ready-file",str(ready_file)]
+    command += ["--no-browser", "--data-dir", str(data)]
+    server_command = command + ["--ready-file", str(ready_file)]
     if auto_exit:
-        command += ["--auto-exit"]
-    process = subprocess.Popen(command, cwd=base if exe else ROOT, env=env,
+        server_command += ["--auto-exit"]
+    process = subprocess.Popen(server_command, cwd=base if exe else ROOT, env=env,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     try:
@@ -65,6 +66,11 @@ def launch(base, exe=None, data=None, auto_exit=False):
             time.sleep(.1)
         ready = json.loads(ready_file.read_text())
         assert call(ready,"heartbeat")["ai"] == {"enabled":False,"available":False}
+        # A second launch must exit cleanly while the original instance stays up.
+        duplicate = subprocess.run(command, cwd=base if exe else ROOT, env=env,
+                                   capture_output=True, timeout=15)
+        assert duplicate.returncode == 0, "A second launch failed while the profile was in use."
+        assert json.loads(ready_file.read_text()) == ready, "A second launch replaced the active instance."
         yield ready
     finally:
         if process.poll() is None:
