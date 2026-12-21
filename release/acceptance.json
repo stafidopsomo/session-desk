@@ -1,11 +1,11 @@
 {
-  "version": "0.3.4",
+  "version": "0.3.5",
   "alpha_ready": false,
-  "product_digest": "bfdde984b9665cd34cb814939cb6712d960cb728b65554486e6307a07bb88e79",
+  "product_digest": "3997f872e2e0eeb1a137d85d44ae9a0a106aa2f342041eb678b274d3a09adc90",
   "checks": {
     "owned_library_import": {
       "passed": true,
-      "evidence": "The exact frozen 0.3.4 product tree successfully imported, exported and restored four local adventures and three 2014 reference books with zero warnings."
+      "evidence": "The exact frozen 0.3.5 product tree imported, exported and restored four local adventures and three 2014 reference books with zero warnings."
     },
     "clean_standard_user": {
       "passed": true,
@@ -19,20 +19,20 @@
     },
     "backup_restore": {
       "passed": true,
-      "evidence": "Portable ZIP smoke, source core browser regression, frozen journal browser workflow and seven owned-library native round trips preserved map and workspace data."
+      "evidence": "Portable ZIP smoke, token persistence and portable restore tests, and seven owned-library native round trips preserved map and workspace data."
     },
     "privacy_audit": {
       "passed": true,
-      "evidence": "The product boundary verified independent source history and an explicit allowlist. Portable ZIP smoke verified the packaged file manifest and checksums. The tag pipeline validates the exact same-run artifact before release publication."
+      "evidence": "Product boundary and Windows packager verified independent source history and an explicit allowlist. Portable ZIP smoke verified checksums and manifest. Tagged CI validates the exact same-run artifact before release publication."
     },
     "frozen_browser_e2e": {
       "passed": true,
-      "evidence": "The frozen workspace/journal browser suite verified private drag-to-tab, map and source switching without another adventure request, left scroll boundaries and player presentation. Windows launch regression and portable ZIP smoke passed. The tagged pipeline repeats all browser workflows."
+      "evidence": "Source and frozen browser tests confirmed player character token placement and movement, DM enemy placement and fog-controlled enemy visibility. All 155 offline tests and the extracted ZIP smoke passed. Tagged CI repeats the complete workflow."
     },
     "owner_main_pc": {
       "passed": true,
       "basis": "owner_report",
-      "evidence": "The owner reported the running product\u2019s resource navigation and launch behavior and requested the changes on GitHub and installation on the Mac. Prior desktop acceptance is retained. An acceptance report for a new Windows machine is not asserted."
+      "evidence": "The owner explicitly requested this stable release. Prior reported desktop acceptance is retained; no additional hardware acceptance for 0.3.5 is asserted."
     }
   },
   "milestones": {
@@ -52,9 +52,9 @@
     "channel": "desktop",
     "kind": "release",
     "basis": "owner_request",
-    "scope": "dm_resource_tabs_launch",
+    "scope": "player_character_tokens",
     "date": "2026-12-21",
-    "reason": "The owner requested DM resource tabs, sidebar scroll changes, a GitHub push, future stable auto-updates, and notification when the latest version is available on the Mac.",
+    "reason": "The owner requested a new stable release with character and enemy tokens for the player screen, and notification when the release is available.",
     "deferred": {
       "laptop_compatibility": "Additional physical device and clean Windows machine compatibility work is deferred.",
       "full_visual_geometry": "Every source map has not undergone complete visual/geometry acceptance; review imported maps before presentation."

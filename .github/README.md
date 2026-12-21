@@ -4,9 +4,9 @@ A local Windows app for preparing tabletop adventures and showing maps, pictures
 
 [![Windows checks](https://github.com/stafidopsomo/session-desk/actions/workflows/readiness.yml/badge.svg?branch=main)](https://github.com/stafidopsomo/session-desk/actions/workflows/readiness.yml)
 
-**0.3.4 — Windows x64 regular release.**
+**0.3.5 — Windows x64 regular release.**
 
-[**Download the Windows application ZIP**](https://github.com/stafidopsomo/session-desk/releases/download/product-v0.3.4/SessionDesk-0.3.4-windows-x64.zip) · [Release notes and checksum](https://github.com/stafidopsomo/session-desk/releases/tag/product-v0.3.4)
+[**Download the Windows application ZIP**](https://github.com/stafidopsomo/session-desk/releases/download/product-v0.3.5/SessionDesk-0.3.5-windows-x64.zip) · [Release notes and checksum](https://github.com/stafidopsomo/session-desk/releases/tag/product-v0.3.5)
 
 ## Start
 
