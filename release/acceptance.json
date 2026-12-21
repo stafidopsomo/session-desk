@@ -1,11 +1,11 @@
 {
-  "version": "0.3.3",
+  "version": "0.3.4",
   "alpha_ready": false,
-  "product_digest": "f89c0061bc00e583776a2070b2228737c0097a0608a318c2c13f11dabe9bd1e4",
+  "product_digest": "bfdde984b9665cd34cb814939cb6712d960cb728b65554486e6307a07bb88e79",
   "checks": {
     "owned_library_import": {
       "passed": true,
-      "evidence": "The frozen 0.3.3 product tree successfully imported, exported and restored four local adventures and three 2014 reference books with zero warnings."
+      "evidence": "The exact frozen 0.3.4 product tree successfully imported, exported and restored four local adventures and three 2014 reference books with zero warnings."
     },
     "clean_standard_user": {
       "passed": true,
@@ -19,20 +19,20 @@
     },
     "backup_restore": {
       "passed": true,
-      "evidence": "Portable ZIP smoke and synthetic native/prepared browser round trips passed. Isolated Forge of Fury and Greek Icewind Dale restores preserved session, notes, map and entry identifiers while switching reader languages."
+      "evidence": "Portable ZIP smoke, source core browser regression, frozen journal browser workflow and seven owned-library native round trips preserved map and workspace data."
     },
     "privacy_audit": {
       "passed": true,
-      "evidence": "The product boundary and Windows packager verified an independent allowlisted source tree and an explicit program-only file manifest. The extracted ZIP passed every-file checksum verification. The tag pipeline verifies the same-run package before publication."
+      "evidence": "The product boundary verified independent source history and an explicit allowlist. Portable ZIP smoke verified the packaged file manifest and checksums. The tag pipeline validates the exact same-run artifact before release publication."
     },
     "frozen_browser_e2e": {
       "passed": true,
-      "evidence": "All four frozen browser workflows and ZIP smoke passed locally for this product digest. Browser regressions cover room scroll boundaries, persistent language selection, unchanged map, prep drafts, named tokens and fog state. Tag CI repeats the full suite."
+      "evidence": "The frozen workspace/journal browser suite verified private drag-to-tab, map and source switching without another adventure request, left scroll boundaries and player presentation. Windows launch regression and portable ZIP smoke passed. The tagged pipeline repeats all browser workflows."
     },
     "owner_main_pc": {
       "passed": true,
       "basis": "owner_report",
-      "evidence": "The owner gave feedback on the Local Test build and explicitly requested the resulting regular release. Prior main-PC acceptance is recorded under 0.3.2 and earlier. No additional device acceptance for 0.3.3 is asserted."
+      "evidence": "The owner reported the running product\u2019s resource navigation and launch behavior and requested the changes on GitHub and installation on the Mac. Prior desktop acceptance is retained. An acceptance report for a new Windows machine is not asserted."
     }
   },
   "milestones": {
@@ -52,9 +52,9 @@
     "channel": "desktop",
     "kind": "release",
     "basis": "owner_request",
-    "scope": "local_reader_map_controls",
-    "date": "2026-12-07",
-    "reason": "Owner requested a regular release with room-panel scroll boundaries, English/Greek reader selection and removal of the AI control and Tailscale integration.",
+    "scope": "dm_resource_tabs_launch",
+    "date": "2026-12-21",
+    "reason": "The owner requested DM resource tabs, sidebar scroll changes, a GitHub push, future stable auto-updates, and notification when the latest version is available on the Mac.",
     "deferred": {
       "laptop_compatibility": "Additional physical device and clean Windows machine compatibility work is deferred.",
       "full_visual_geometry": "Every source map has not undergone complete visual/geometry acceptance; review imported maps before presentation."
