@@ -83,6 +83,19 @@ def run(exe=None,artifacts=None):
     player.mouse.up()
    moved=call(ready,'session',scope)['tokens'][m['id']][0]
    assert moved['id']==token['id'] and moved['x']>token['x']+5
+   player.locator('.player-tools summary').click()
+   player.get_by_label('Character name').fill('Guide')
+   player.get_by_role('button',name='Place character token').click()
+   with player.expect_response(lambda r:r.url.endswith('/api/session/action') and r.request.post_data_json.get('action')=='token_add' and r.status==200):
+    player.mouse.click(px-25,py)
+   assert [t['name'] for t in call(ready,'session',scope)['tokens'][m['id']]]==['Scout','Guide']
+   page.locator('[data-token-kind]').select_option('foe')
+   page.locator('[data-token-name]').fill('Rival')
+   page.get_by_role('button',name='Place on map').click()
+   with page.expect_response(lambda r:r.url.endswith('/api/session/action') and r.request.post_data_json.get('action')=='token_add' and r.status==200):
+    canvas.click()
+   visible=call(ready,'player',scope,player=True)['tokens'][m['id']]
+   assert any(t['kind']=='foe' and t['name']=='Rival' for t in visible)
    before=call(ready,'session',scope)['fog']
    page.get_by_role('button',name='Reveal',exact=True).click()
    canvas.click(button='right');page.keyboard.press('Escape')

@@ -52,3 +52,6 @@
 .workspace-player>.tabs{padding:.15rem .3rem;min-height:32px}
 .workspace-player>.workspace-player-stage{grid-column:1/-1}
 .inspector,.campaign-room{overscroll-behavior:contain}
+
+.player-token-controls:not([hidden]){display:grid;gap:.45rem;padding:.65rem;max-width:13rem;border-top:1px solid var(--line,#343d47)}
+.player-token-controls input{min-width:0;width:100%}

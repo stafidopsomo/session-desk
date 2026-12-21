@@ -12,7 +12,7 @@ export class MapStage {
     this.pointer=null;this.cursor=document.createElement('div');this.cursor.className='brush-cursor';this.cursor.hidden=true;this.cursor.setAttribute('aria-hidden','true');root.append(this.cursor);
     this.fog=document.createElement('canvas');this.previewFog=document.createElement('canvas');this.fogTexture=this.makeFogTexture();this.previewActive=false;this.pendingFog=false; this.fogKey=''; this.dead=false;
     this.resize=new ResizeObserver(() => { this.size(); this.paint(); }); this.resize.observe(root); this.size();
-    this.keydown=e=>{ if(e.key==='Escape')this.placement=null; if(e.code==='Space' && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) { e.preventDefault(); this.space=true;this.updateCursor(); } };
+    this.keydown=e=>{ if(e.key==='Escape'){this.placement=null;this.updateCursor();} if(e.code==='Space' && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) { e.preventDefault(); this.space=true;this.updateCursor(); } };
     this.keyup=e=>{if(e.code==='Space'){if(this.space)e.preventDefault();this.space=false;this.updateCursor();}}; this.blur=()=>{this.space=false;this.drag=null;this.previewActive=false;this.pointer=null;this.updateCursor();this.paint();};
     window.addEventListener('keydown',this.keydown);window.addEventListener('keyup',this.keyup);window.addEventListener('blur',this.blur);
     this.canvas.onpointerdown=e=>this.down(e);this.canvas.onpointermove=e=>this.move(e);this.canvas.onpointerup=e=>this.up(e);this.canvas.onpointercancel=()=>{this.drag=null;this.previewActive=false;this.pointer=null;this.updateCursor();this.paint();};
@@ -22,7 +22,7 @@ export class MapStage {
   dispose(){this.dead=true;this.cursor.remove();this.resize.disconnect();window.removeEventListener('keydown',this.keydown);window.removeEventListener('keyup',this.keyup);window.removeEventListener('blur',this.blur);}
   size(){const w=this.root.clientWidth,h=this.root.clientHeight;if(this.w&&this.image){this.x+=(w-this.w)/2;this.y+=(h-this.h)/2;}this.w=w;this.h=h;this.dpr=Math.min(devicePixelRatio||1,2);this.canvas.width=this.w*this.dpr;this.canvas.height=this.h*this.dpr;}
   async load(media){
-    if(!media){this.media=null;this.image=null;this.paint();return;}
+    if(!media){this.media=null;this.image=null;this.placement=null;this.paint();return;}
     if(this.media?.id===media.id&&this.media.asset===media.asset&&this.media.width===media.width&&this.media.height===media.height){this.media=media;return;}
     this.media=media;this.image=null;this.placement=null;this.drag=null;this.coverage=null;this.fogKey='';this.previewActive=false;this.ink=[];const image=new Image();
     image.onload=()=>{if(this.dead||this.media?.id!==media.id||this.media.asset!==media.asset)return;this.image=image;this.fit();};
@@ -37,7 +37,7 @@ export class MapStage {
     const p=this.pointer,inside=p&&this.media&&p[0]>=this.x&&p[1]>=this.y&&p[0]<=this.x+this.media.width*this.scale&&p[1]<=this.y+this.media.height*this.scale;
     this.cursor.hidden=!(brush&&inside);
     if(!this.cursor.hidden){const diameter=this.state.radius*this.scale*2;Object.assign(this.cursor.style,{left:p[0]+'px',top:p[1]+'px',width:diameter+'px',height:diameter+'px'});this.cursor.classList.toggle('hide-brush',this.state.mode==='hide');}
-    this.canvas.style.cursor=this.space||this.state.mode==='pan'||this.drag?.pan?(this.drag?.pan?'grabbing':'grab'):!this.cursor.hidden?'none':'crosshair';
+    this.canvas.style.cursor=this.placement&&!this.space?'crosshair':this.space||this.state.mode==='pan'||this.drag?.pan?(this.drag?.pan?'grabbing':'grab'):!this.cursor.hidden?'none':'crosshair';
   }
   clamp(p){return [Math.max(0,Math.min(this.media.width,p[0])),Math.max(0,Math.min(this.media.height,p[1]))];}
   down(e){
@@ -46,7 +46,16 @@ export class MapStage {
       const xy=this.clamp(p);
       if(xy[0]!==p[0]||xy[1]!==p[1])return;
       const placement=this.placement;this.placement=null;
-      this.actions.sessionAction('token_add',{...placement,x:p[0],y:p[1]}).then(()=>this.actions.renderInspector()).catch(e=>this.actions.toast(e.message));
+      this.updateCursor();
+      this.actions.sessionAction('token_add',{media:this.media.id,...placement,x:p[0],y:p[1]}).then(()=>{
+        if(this.dead||this.player)return;
+        this.actions.renderInspector();
+        const controls=document.querySelector('.token-controls');
+        if(controls){
+          controls.open=true;
+          controls.querySelector('[data-token-kind]').value=placement.kind;
+        }
+      }).catch(e=>this.actions.toast(e.message));
       return;
     }
     if(e.button===0&&!this.space&&this.state.mode==='pan'){

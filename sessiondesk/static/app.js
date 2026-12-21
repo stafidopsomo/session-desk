@@ -724,9 +724,13 @@ async function onAction(b) {
     return;
   }
   if(a==='place-token'){
-    const name=$('[data-token-name]').value.trim();
-    if(!name){$('[data-token-name]').focus();return;}
-    S.stage.placement={name,kind:$('[data-token-kind]').value};
+    const input=$('[data-token-name]');
+    const name=input.value.trim();
+    if(!name){input.focus();return;}
+    if(S.stage?.media?.kind!=='map'||!S.stage.image){toast('Wait for the map to load.');return;}
+    S.stage.placement={name,kind:isPlayer?'party':$('[data-token-kind]').value};
+    if(isPlayer)b.closest('.player-tools').open=false;
+    S.stage.updateCursor();
     toast('Click the map to place '+name+'. Escape cancels.');return;
   }
   if(a==='remove-token'){
@@ -803,13 +807,19 @@ function playerShell(){
   $('#app').innerHTML=`<main class="player map-player"><details class="player-tools"><summary>Tools</summary><div class="toolbar">
     ${button('mode-pan','Pan','active')}${button('mode-pen','Draw')}
     <select id="pen-color" aria-label="Pen color"><option value="#f3c76a">Gold</option><option value="#e67070">Red</option><option value="#69b8ff">Blue</option><option value="#8bd6b1">Green</option></select>
-    ${button('clear-ink','Clear drawings')}${button('zoom-out','−','', 'aria-label="Zoom out"')}${button('fit','Fit')}${button('zoom-in','+','', 'aria-label="Zoom in"')}</div></details><span id="connection" class="offline"></span>
+    ${button('clear-ink','Clear drawings')}${button('zoom-out','−','', 'aria-label="Zoom out"')}${button('fit','Fit')}${button('zoom-in','+','', 'aria-label="Zoom in"')}</div>
+    <div id="player-token-controls" class="player-token-controls" hidden>
+      <label for="player-token-name">Character name</label>
+      <input id="player-token-name" data-token-name maxlength="60" autocomplete="off">
+      ${button('place-token','Place character token')}
+    </div></details><span id="connection" class="offline"></span>
     <div class="tabs" id="player-tabs"></div><div class="stage" id="stage"><canvas aria-label="Player presentation"></canvas></div><div class="shared-note" id="player-note" hidden></div></main>`;
   $('#pen-color').onchange=e=>S.color=e.target.value;S.stage=mountStage(true);
 }
 function updateToolButtons(){document.querySelectorAll('[data-action^="mode-"]').forEach(b=>b.classList.toggle('active',b.dataset.action==='mode-'+S.mode));}
 function updatePlayer(){
   renderTabs($('#player-tabs'),S.session,true);const media=S.session.tabs.find(x=>x.id===S.session.active);S.media=media?.id||null;S.stage.load(media);S.stage.paint();
+  $('#player-token-controls').hidden=media?.kind!=='map';
   const note=S.session.notes[S.media]||'';$('#player-note').textContent=note;$('#player-note').hidden=!note;
 }
 async function poll(){

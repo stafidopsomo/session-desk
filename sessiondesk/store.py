@@ -498,7 +498,7 @@ class Store:
                 raise UserError("Adventure not found.")
             state = self.get(conn, "session:" + aid, self.empty_session())
             action, mid = payload.get("action"), payload.get("media")
-            if player and action not in ("activate", "close", "close_all", "token_move"):
+            if player and action not in ("activate", "close", "close_all", "token_move", "token_add"):
                 raise UserError("Only the DM controls visibility and shared notes.")
             media = next((x for x in graph["maps"] + graph["pictures"] if x["id"] == mid), None)
             if action not in ("close_all",) and not media:
@@ -529,6 +529,8 @@ class Store:
                     raise UserError('Choose an available map.')
                 tokens = state.setdefault('tokens', {}).setdefault(mid, [])
                 if action == 'token_add':
+                    if player and (payload.get('kind') != 'party' or mid != state['active']):
+                        raise UserError('Players can place character tokens on the active map.')
                     if len(tokens) >= 100:
                         raise UserError('This map already has 100 tokens.')
                     token = {'id': str(uuid.uuid4()), 'kind': payload.get('kind'),

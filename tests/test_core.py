@@ -130,7 +130,7 @@ class CoreTests(WorkspaceCase):
         self.assertEqual(visible()[0]['x'], 110)
         for action, fields in [('token_move', dict(token=foe, x=210, y=200)),
                                ('token_remove', dict(token=hero)),
-                               ('token_add', dict(kind='party', name='Extra', x=5, y=5))]:
+                               ('token_add', dict(kind='foe', name='Extra', x=5, y=5))]:
             with self.assertRaises(UserError):
                 act(action, True, **fields)
         act('fog', mode='reveal', points=[[180,200],[220,200]], radius=5)
@@ -143,6 +143,8 @@ class CoreTests(WorkspaceCase):
         self.assertEqual(len(visible()), 2)
         act('present', with_fog=True, start_covered=True)
         self.assertEqual(len(visible()), 1)
+        act('token_add', True, kind='party', name='Extra', x=5, y=5)
+        self.assertEqual([t['name'] for t in visible()], ['Scout', 'Extra'])
         other = Store(self.root / 'restored')
         restored = other.restore(self.store.backup(self.wid))['id']
         self.assertEqual(other.session(restored,self.aid)['tokens'], self.store.session(self.wid,self.aid)['tokens'])
